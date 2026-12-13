@@ -243,15 +243,80 @@ in-process milestone, revisited when Milestone 9's wire protocol needs
 real cursors); every `Find`/`Update`/`Delete` is a full collection scan
 (no indexes exist until Milestone 6).
 
-## Milestone 5 — Query Engine ☐ Not started
+## Milestone 5 — Query Engine ✅ Complete
 
-- [ ] Query API/validation/parser/logical plan/planner/physical
-      operators/executor/EXPLAIN, per `docs/QUERY_ENGINE_DESIGN.md`.
-- [ ] All comparison/logical operators, nested fields, array matching,
-      sort/projection/limit/skip, cursor pagination.
-- [ ] Query cancellation, memory limits.
-- [ ] Tests: correctness against independently computed expected
-      results for every operator and combination.
+- [x] `internal/engine/query`: structured filter grammar (`M`/`Parse`),
+      validation (unknown operators, empty `$and`/`$or`, mixed
+      operator/plain keys all rejected), `Expr` AST, `Evaluate`,
+      `LogicalPlan`/`Compile`, physical operators
+      (`scanOp`/`filterOp`/`sortOp`/`skipOp`/`limitOp`/`projectOp`),
+      `plan` (the planner — see below), `Execute`/`Cursor`/`Stats`,
+      and `Explain` (with and without `Analyze`).
+- [x] Every required operator: `$eq`, `$ne`, `$gt`, `$gte`, `$lt`,
+      `$lte`, `$in`, `$nin`, `$and`, `$or`, `$not` (plus implicit AND
+      via multiple top-level keys), nested dot-path field access
+      (reuses `document.Document.Get` from Milestone 2 directly — no
+      separate path-resolution logic to keep in sync), array
+      element-match semantics for `$eq`/`$in`/`$nin`, sort
+      (ascending/descending, missing-field-sorts-first/last documented
+      behavior), projection (inclusion and exclusion, `_id` always
+      kept), limit, skip, and cursor-based pagination via
+      `ResumeAfterID` (distinct from plain `Skip` — resumes without
+      recomputing an offset).
+- [x] Planner: always selects `COLLECTION_SCAN` (`AccessPathCollectionScan`)
+      since no index exists yet — the planner's access-path decision
+      point (`plan` in `planner.go`) is structured as the single hook
+      Milestone 6 extends with real index selection, not something that
+      needs restructuring later.
+- [x] Query cancellation: every physical operator checks `ctx.Err()` on
+      each `Next` call; verified with a real mid-iteration cancellation
+      test, not just at the start.
+- [x] Memory limits: `sortOp` tracks buffered bytes against a
+      configurable budget and returns `ErrMemoryLimitExceeded` rather
+      than buffering unbounded — **documented simplification**:
+      returns an error instead of spilling to disk (spilling is
+      `QUERY_ENGINE_DESIGN.md` §13's longer-term plan, not implemented
+      here).
+- [x] **Integration with the real engine, not just slice fixtures**:
+      `internal/engine/collection/scan_source.go` adapts a real,
+      prefix-filtered `storage.Scanner` into a `query.DocumentSource`,
+      and `Collections.Query`/`Collections.Explain` wire the two
+      together — `TestQueryEngine_EndToEnd` runs the full
+      storage→collection→query stack against real on-disk data,
+      independently verifying both the result set and the execution
+      statistics.
+
+**Tests** (83 cases across the two packages, all passing under
+`go test -race`, 10/10 fresh reruns clean): every comparison and
+logical operator checked against an independently reasoned expected
+result (not derived from the implementation) per the project's testing
+standard; invalid-filter rejection; nested-field and array-matching
+correctness; sort (both directions, including a documented
+missing-field tie-break rule); skip/limit; resume-after-ID pagination;
+inclusion/exclusion projection; real mid-scan context cancellation;
+sort memory-budget enforcement; `EXPLAIN` both with and without
+`Analyze`; cursor `Close` idempotency and post-close behavior; a
+combined filter+sort+skip+limit+project pipeline checked against a
+by-hand-computed expected result; and the end-to-end real-storage
+integration test above.
+
+**A design choice worth flagging explicitly**: `internal/engine/query`
+never imports `internal/engine/collection` or `internal/engine/storage`
+— it only knows about the generic `DocumentSource` interface. This
+means the exact same query engine will run unchanged against an index
+scan once Milestone 6 adds one; only `collection`'s scan-source
+adapter and the planner's access-path hook need to change, matching
+`SYSTEM_ARCHITECTURE.md` §3's module-boundary rules.
+
+**Known limitations carried forward**: `$or` branches are not
+independently index-planned (no indexes exist yet, so moot for now —
+revisit when Milestone 6 lands, per `QUERY_ENGINE_DESIGN.md` §6.3);
+memory-limit handling fails clearly rather than spilling to disk;
+Milestone 4's `collection.Filter`/`Update` types are intentionally left
+as-is (not refactored to route through this query engine) to avoid an
+unrequested, destabilizing change to already-tested M4 code — new
+code (and the future SDK/dashboard) should prefer `Collections.Query`
+over the M4 `Filter` type going forward.
 
 ## Milestone 6 — Indexing Engine ☐ Not started
 
