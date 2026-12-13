@@ -490,16 +490,100 @@ silently accepting non-deterministic input.
 - `$unwind` only supports a top-level field path, not a dotted one
   (the same constraint `engine/document.Object.With` already has).
 
-## Milestone 8 — Transaction and Concurrency Engine ☐ Not started
+## Milestone 8 — Transaction and Concurrency Engine ✅ Complete
 
-- [ ] Atomic writes/batches, multi-document transactions, MVCC/HLC,
-      snapshot isolation, OCC commit validation, bounded size/duration.
-- [ ] WAL integration: all-or-nothing commit/rollback, recovery of
-      incomplete transactions.
-- [ ] Tests: concurrent-write conflict correctness (`-race`), snapshot
-      isolation verification, crash-during-commit recovery.
-- [ ] Documented guarantees limited to what's implemented (snapshot
-      isolation, not serializability) — no overstatement.
+This milestone required extending three lower layers before the
+transaction manager itself could be built, since Milestone 3's WAL and
+SSTable code had only single-key, latest-version-only operations:
+
+- [x] **WAL format v2** (`internal/engine/wal`): added
+      `RecordTxnBegin`/`RecordTxnCommit`/`RecordTxnAbort` and a `TxnID`
+      field on every record — anticipated by Milestone 3's own doc
+      comments, implemented now. `AppendTxn` writes a whole multi-op
+      transaction (begin + ops + commit) under one hold of the WAL's
+      lock, so no other append can interleave into the middle of it.
+      `Replay` is now transaction-aware: a transaction's ops are
+      buffered until its `TXN_COMMIT` is seen (then applied with the
+      commit record's LSN as their shared seq) or discarded entirely
+      if the WAL ends, is torn, or an explicit `TXN_ABORT` appears
+      first — verified by dedicated tests including one that forces a
+      transaction to straddle a segment-rotation boundary. This is a
+      **breaking format change** (`FormatVersion` 1 → 2, not additive)
+      — documented in `record.go`, old WAL directories are rejected
+      outright rather than silently misread, consistent with
+      `STORAGE_ENGINE_DESIGN.md` §10's "explicit migration, never
+      silent reinterpretation" rule. All of Milestone 3's original WAL
+      tests still pass unchanged against the new format.
+- [x] **Storage-layer support** (`internal/engine/storage`):
+      `WriteTxn` (atomic multi-key commit built on `wal.AppendTxn`),
+      `GetWithSeq` (exposes the seq a value was last written at, for
+      OCC), `GetAtSnapshot`/`CurrentSeq` (snapshot-isolated reads bound
+      to a fixed seq, verified to survive a flush happening *after*
+      the snapshot was taken — the case most likely to silently break
+      this). `sstable.Reader` gained the matching `GetAtOrBelow`.
+- [x] **Transaction manager** (`internal/engine/transaction`):
+      `Manager.Begin` fixes a snapshot at the current seq;
+      `Transaction.Get`/`Put`/`Delete` buffer reads/writes in memory
+      (read-your-own-writes, nothing touches the WAL until commit);
+      `Commit` validates every written key's *current* seq against the
+      snapshot (one `GetWithSeq` call per key correctly catches both a
+      concurrent update *and* a concurrent delete of that key, since
+      `GetWithSeq` reports the real seq of a tombstone too, not just
+      "not found") and, if clean, commits everything via one
+      `WriteTxn` call; `Abort` just discards the buffer (nothing was
+      ever durable, so there is nothing to undo).
+- [x] Bounded size (`MaxKeys`, default 1,000 — updating an
+      already-written key doesn't count twice) and duration
+      (`MaxDuration`, default 10s), both enforced on every operation,
+      not just at commit.
+- [x] `WithRetry`: the engine-level retry primitive
+      (`docs/API_AND_SDK_SPEC.md` §7's future SDK `WithTransaction`
+      will call into this) — retries only `ErrConflict`, passes any
+      application error straight through unretried.
+
+**Tests** (19 cases in `transaction`, plus the new WAL/storage/sstable
+tests noted above, all passing under `go test -race`; the transaction
+suite specifically re-run fresh 20/20 times given this milestone's
+history of real concurrency bugs in earlier milestones): basic
+commit, read-your-own-writes, snapshot isolation (including across a
+flush), abort leaving no trace, operations correctly rejected after
+close, an empty commit being a harmless no-op, conflict detection for
+both a concurrent update *and* a concurrent delete, no false conflict
+across disjoint keys, all-or-nothing visibility (a failed transaction
+never partially applies even its non-conflicting keys), bound
+enforcement, crash-recovery-then-restart for a committed transaction,
+`WithRetry`'s retry/non-retry/exhaustion behavior, and a genuine
+concurrent-goroutines test (10 transactions racing on one key) that
+asserts the only two things actually guaranteed — at least one commits,
+and the stored result is exactly one writer's value, never a
+corrupted mix — rather than a specific count.
+
+**Guarantees, stated precisely, per this milestone's own package doc
+comment**: Snapshot Isolation, not serializability — write skew is
+possible and not prevented. Single-node only — no cross-node two-phase
+commit (sharding/multi-node transactions don't exist yet). OCC
+validates the write set only, not the read set. These are exactly
+ADR-0005's documented scope, not something this implementation quietly
+falls short of without saying so.
+
+**Known limitations / explicitly deferred (per the roadmap's own
+"Future Work" list, not newly discovered gaps)**:
+- No serializable isolation (would need read-set tracking and
+  validation).
+- No cross-node distributed transactions.
+- No synchronous/semi-sync replication interaction (replication
+  doesn't exist yet — Milestone 11).
+- No pessimistic locking mode as an OCC alternative.
+- **Not yet wired into `engine/collection`**: this is a raw
+  key-value transaction manager. A collection-level
+  `Collections.WithTransaction` that lets application code edit
+  multiple *documents* (with index maintenance) inside one
+  transaction is natural follow-up integration work, not attempted in
+  this pass — Milestone 8's brief and
+  `TRANSACTIONS_AND_CONCURRENCY.md` scope the deliverable at the
+  engine level, and `engine/collection`'s existing single-document
+  writes already get real atomicity from `engine/storage.Put`/`Delete`
+  without needing this package.
 
 ## Milestone 9 — Database Server and Protocol ☐ Not started
 
