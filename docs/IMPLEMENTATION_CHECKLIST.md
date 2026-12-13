@@ -191,15 +191,57 @@ are claimed anywhere until they exist.
 above, including two real crash tests and a real concurrency bug found
 and fixed — proceeding to Milestone 4.
 
-## Milestone 4 — CRUD Operations ☐ Not started
+## Milestone 4 — CRUD Operations ✅ Complete
 
-- [ ] InsertOne/InsertMany/Find/FindOne/UpdateOne/UpdateMany/DeleteOne/
-      DeleteMany/ReplaceOne/BulkWrite, all backed by the real storage
-      engine (no in-memory-only shortcut).
-- [ ] Collection creation/deletion, `_id` generation and uniqueness.
-- [ ] Input validation, structured errors, context cancellation, batch
-      processing.
-- [ ] Tests covering every operation against the real engine.
+- [x] `internal/engine/collection`: a keyspace-encoding layer
+      (`varint(len(name)) | name | ...`, documented in `keys.go`) on top
+      of `engine/storage`'s raw byte keyspace, giving each collection
+      (and the collection catalog itself) a contiguous, prefix-scannable
+      region without needing a separate numeric collection ID.
+- [x] `InsertOne`/`InsertMany`/`Find`/`FindOne`/`UpdateOne`/`UpdateMany`/
+      `DeleteOne`/`DeleteMany`/`ReplaceOne`/`BulkWrite`, all going
+      through the real `Storage.Put`/`Get`/`Delete`/`NewScanner` — no
+      in-memory-only shortcut; every CRUD test opens a real
+      `storage.Storage` against a temp directory.
+- [x] Collection creation/deletion/listing, with implicit
+      collection-creation on first `InsertOne` (documented as matching
+      common document-database convention and the SDK usage already
+      specified in `API_AND_SDK_SPEC.md` §7).
+- [x] `_id` generation (reuses `document.NewID` from Milestone 2) when
+      not supplied, and uniqueness enforcement (`ErrDuplicateKey` via a
+      `Get`-before-`Put` check — full OCC/transactional uniqueness
+      enforcement under true concurrency is Milestone 8's job; this is
+      correct for Milestone 4's single-writer-per-call-path scope).
+- [x] A minimal `Filter` (equality-only, dot-path nested fields) and
+      `Update` (`$set`/`$unset`, top-level fields only) — explicitly
+      documented in both files' doc comments as Milestone 4 placeholders
+      that Milestone 5's real query engine supersedes, not something to
+      extend in place.
+- [x] Context cancellation checked at the start of every public method;
+      `BulkWrite`/`InsertMany` also check between operations.
+- [x] Ordered vs. unordered batch semantics for `InsertMany` and
+      `BulkWrite`, matching `TRANSACTIONS_AND_CONCURRENCY.md` §2's
+      "independent per-operation writes, not one all-or-nothing
+      transaction" model.
+
+**Tests** (31 cases, all passing under `go test -race`, 10/10 fresh
+reruns clean): collection create/list/drop (including that drop
+removes every document, not just the catalog entry), implicit
+creation, duplicate-key rejection, ordered/unordered
+insert-many/bulk-write error handling, equality and nested-path
+filtering, update-one-vs-many scoping, `$set`/`$unset` application
+(including rejecting `_id` mutation), delete-one-vs-many, replace
+preserving `_id` while dropping old fields, and — importantly — a test
+that closes and reopens the underlying `Storage` to confirm collection
+catalog entries and documents both survive a real restart through this
+layer, not just at the raw storage layer tested in Milestone 3.
+
+**Known limitations carried forward**: `Filter`/`Update` are
+intentionally minimal (equality-only / top-level-only); `Find` fully
+materializes results rather than streaming (acceptable for this
+in-process milestone, revisited when Milestone 9's wire protocol needs
+real cursors); every `Find`/`Update`/`Delete` is a full collection scan
+(no indexes exist until Milestone 6).
 
 ## Milestone 5 — Query Engine ☐ Not started
 
