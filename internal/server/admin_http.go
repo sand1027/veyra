@@ -51,6 +51,13 @@ func registerAdminRoutes(mux *http.ServeMux, reg *metrics.Registry, deps adminDe
 		mux.Handle(pattern, instrument(reg, pattern, guarded))
 	}
 
+	// Login is deliberately unauthenticated (it's how a caller obtains
+	// a session in the first place); Logout only needs a valid
+	// session, not specifically DBAdmin, since any authenticated
+	// caller may give up its own token.
+	mux.Handle("POST /admin/v1/login", instrument(reg, "/admin/v1/login", handleAdminLogin(deps)))
+	mux.Handle("POST /admin/v1/logout", instrument(reg, "/admin/v1/logout", handleAdminLogout(deps)))
+
 	route("GET /admin/v1/config", false, handleAdminConfig(deps))
 	route("GET /admin/v1/connections", false, handleAdminConnections(deps))
 	route("GET /admin/v1/databases", false, handleAdminListDatabases(deps))
@@ -150,6 +157,57 @@ func writeAdminErrorFromEngine(w http.ResponseWriter, err error) {
 		writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
 		writeAdminError(w, http.StatusInternalServerError, "internal", err.Error())
+	}
+}
+
+// handleAdminLogin is the HTTP-facing twin of GRPCServer.Authenticate:
+// same auth.VerifyPassword check, same *auth.SessionManager (shared
+// via adminDeps.sessions), so a token issued here works for every
+// other /admin/v1/* route and vice versa. Deliberately returns the
+// same error regardless of whether the username doesn't exist or the
+// password is wrong, same anti-enumeration reasoning as the gRPC
+// Authenticate handler.
+func handleAdminLogin(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req admin.LoginRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if req.Database == "" || req.Username == "" {
+			writeAdminError(w, http.StatusBadRequest, "invalid_request", "database and username are required")
+			return
+		}
+		db, err := deps.dbs.Get(r.Context(), req.Database)
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		role, err := auth.VerifyPassword(r.Context(), db.Store, req.Username, req.Password)
+		if err != nil {
+			writeAdminError(w, http.StatusUnauthorized, "unauthorized", "invalid username or password")
+			return
+		}
+		token, err := deps.sessions.Issue(req.Username, role, req.Database)
+		if err != nil {
+			writeAdminError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, admin.LoginResponse{SessionToken: token, Role: role, Database: req.Database})
+	}
+}
+
+// handleAdminLogout revokes the caller's own session token, if any.
+// Idempotent: revoking an already-invalid/missing token is a no-op,
+// not an error — logging out twice (or logging out after the token
+// already expired) should never fail.
+func handleAdminLogout(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		authz := r.Header.Get("Authorization")
+		if token, ok := strings.CutPrefix(authz, "Bearer "); ok && token != "" {
+			deps.sessions.Revoke(token)
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

@@ -1,6 +1,6 @@
-.PHONY: build test test-race lint vet run dev-backend dev-frontend \
+.PHONY: build test test-race lint vet run dev dev-backend dev-frontend \
         frontend-install frontend-test frontend-lint frontend-build \
-        docker-up docker-down tidy
+        start start-backend start-frontend docker-up docker-down tidy
 
 GO ?= go
 
@@ -45,6 +45,18 @@ frontend-build:
 	cd dashboard/nextjs && npm run build
 
 ## Combined local dev
+
+dev: ## Run backend (go run) and frontend (next dev) together; Ctrl+C stops both
+	$(MAKE) -j2 dev-backend dev-frontend
+
+start: build frontend-build ## Run production builds of backend and frontend together
+	$(MAKE) -j2 start-backend start-frontend
+
+start-backend:
+	./bin/veyra-server
+
+start-frontend:
+	cd dashboard/nextjs && npm run start
 
 dev-backend: ## Run the backend with auto-restart disabled (plain go run)
 	$(GO) run ./cmd/veyra-server

@@ -150,6 +150,26 @@ type ReplicationStatusResponse struct {
 	Replicas []ReplicaInfo `json:"replicas"`
 }
 
+// LoginRequest is the body of POST /admin/v1/login — the HTTP-facing
+// twin of the gRPC data plane's Authenticate RPC (veyra.proto's
+// AuthenticateRequest), added so a browser-based client (the
+// dashboard) that cannot speak gRPC at all can still obtain a session
+// token usable against every other /admin/v1/* route. Both issue
+// tokens from the exact same *auth.SessionManager, so a token from
+// either is interchangeable.
+type LoginRequest struct {
+	Database string `json:"database"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// LoginResponse is returned by a successful POST /admin/v1/login.
+type LoginResponse struct {
+	SessionToken string `json:"sessionToken"`
+	Role         string `json:"role"`
+	Database     string `json:"database"`
+}
+
 // ConfigResponse is returned by GET /admin/v1/config — every
 // non-secret field of the running config.Config (there are currently
 // no secret-shaped fields in config.Config at all; this type exists

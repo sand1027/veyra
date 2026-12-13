@@ -112,6 +112,94 @@ func (a *adminTestApp) do(t *testing.T, method, path, bearer, body string) *http
 	return resp
 }
 
+func TestAdminAPI_Login_SucceedsAndReturnsUsableToken(t *testing.T) {
+	a := newAdminTestApp(t)
+	ctx := context.Background()
+	db, err := a.app.dbs.Get(ctx, "app")
+	if err != nil {
+		t.Fatalf("dbs.Get() error: %v", err)
+	}
+	if err := auth.CreateUser(ctx, db.Store, "admin", "pass1234", auth.RoleDBAdmin); err != nil {
+		t.Fatalf("auth.CreateUser() error: %v", err)
+	}
+
+	resp := a.do(t, http.MethodPost, "/admin/v1/login", "", `{"database":"app","username":"admin","password":"pass1234"}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var out admin.LoginResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decoding response: %v", err)
+	}
+	if out.SessionToken == "" {
+		t.Fatal("SessionToken is empty")
+	}
+	if out.Role != auth.RoleDBAdmin || out.Database != "app" {
+		t.Errorf("Role=%q Database=%q, want DBAdmin/app", out.Role, out.Database)
+	}
+
+	// The token must actually work against a real admin route.
+	listResp, _ := a.get(t, "/admin/v1/databases/app/collections", out.SessionToken)
+	if listResp.StatusCode != http.StatusOK {
+		t.Errorf("using login token on an admin route: status = %d, want 200", listResp.StatusCode)
+	}
+}
+
+func TestAdminAPI_Login_RejectsWrongPassword(t *testing.T) {
+	a := newAdminTestApp(t)
+	ctx := context.Background()
+	db, err := a.app.dbs.Get(ctx, "app")
+	if err != nil {
+		t.Fatalf("dbs.Get() error: %v", err)
+	}
+	if err := auth.CreateUser(ctx, db.Store, "admin", "pass1234", auth.RoleDBAdmin); err != nil {
+		t.Fatalf("auth.CreateUser() error: %v", err)
+	}
+
+	resp := a.do(t, http.MethodPost, "/admin/v1/login", "", `{"database":"app","username":"admin","password":"wrong"}`)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestAdminAPI_Logout_RevokesTokenAndIsIdempotent(t *testing.T) {
+	a := newAdminTestApp(t)
+	token := a.token(t, "app", "admin", auth.RoleDBAdmin)
+
+	// Token works before logout.
+	resp, _ := a.get(t, "/admin/v1/databases", token)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("pre-logout: status = %d, want 200", resp.StatusCode)
+	}
+
+	logoutResp := a.do(t, http.MethodPost, "/admin/v1/logout", token, "")
+	logoutResp.Body.Close()
+	if logoutResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("logout: status = %d, want 204", logoutResp.StatusCode)
+	}
+
+	resp2, _ := a.get(t, "/admin/v1/databases", token)
+	if resp2.StatusCode != http.StatusUnauthorized {
+		t.Errorf("post-logout: status = %d, want 401 (token revoked)", resp2.StatusCode)
+	}
+
+	// Logging out again (already-revoked token) must not error.
+	logoutResp2 := a.do(t, http.MethodPost, "/admin/v1/logout", token, "")
+	logoutResp2.Body.Close()
+	if logoutResp2.StatusCode != http.StatusNoContent {
+		t.Errorf("second logout: status = %d, want 204 (idempotent)", logoutResp2.StatusCode)
+	}
+
+	// Logout with no token at all must also not error.
+	logoutResp3 := a.do(t, http.MethodPost, "/admin/v1/logout", "", "")
+	logoutResp3.Body.Close()
+	if logoutResp3.StatusCode != http.StatusNoContent {
+		t.Errorf("logout with no token: status = %d, want 204", logoutResp3.StatusCode)
+	}
+}
+
 func TestAdminAPI_RequiresAuthentication(t *testing.T) {
 	a := newAdminTestApp(t)
 	resp, _ := a.get(t, "/admin/v1/databases", "")
