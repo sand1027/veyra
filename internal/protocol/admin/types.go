@@ -243,6 +243,22 @@ type ConnectionsResponse struct {
 	Active int64 `json:"active"`
 }
 
+// ChangeEventDTO is one event on the Server-Sent Events stream from
+// GET /admin/v1/databases/{db}/watch, for the dashboard's Change
+// Streams page — the browser-facing JSON encoding of cdc.Event
+// (internal/engine/cdc), per docs/CDC_AND_REPLICATION.md §1's event
+// shape. Before is omitted for an insert, After for a delete, exactly
+// like cdc.Event itself.
+type ChangeEventDTO struct {
+	Seq                   uint64                 `json:"seq"`
+	Collection            string                 `json:"collection"`
+	Op                    string                 `json:"op"`
+	DocumentID            string                 `json:"documentId"`
+	Before                map[string]interface{} `json:"before,omitempty"`
+	After                 map[string]interface{} `json:"after,omitempty"`
+	CommitTimestampMillis int64                  `json:"commitTimestampMillis"`
+}
+
 // CDCStatusResponse is returned by
 // GET /admin/v1/databases/{db}/cdc.
 type CDCStatusResponse struct {

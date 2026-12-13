@@ -68,6 +68,7 @@ func registerAdminRoutes(mux *http.ServeMux, reg *metrics.Registry, deps adminDe
 	route("GET /admin/v1/databases/{db}/stats", true, handleAdminStats(deps))
 	route("GET /admin/v1/databases/{db}/indexes", true, handleAdminIndexes(deps))
 	route("GET /admin/v1/databases/{db}/cdc", true, handleAdminCDCStatus(deps))
+	route("GET /admin/v1/databases/{db}/watch", true, handleAdminWatch(deps))
 	route("GET /admin/v1/databases/{db}/replication", true, handleAdminReplicationStatus(deps))
 
 	route("POST /admin/v1/databases/{db}/collections/{name}/find", true, handleAdminFindDocuments(deps))

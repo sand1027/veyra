@@ -83,6 +83,22 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.ResponseWriter.WriteHeader(code)
 }
 
+// Flush makes *statusRecorder satisfy http.Flusher by delegating to
+// the wrapped ResponseWriter, if that one supports it too — without
+// this, a streaming handler (admin_http_watch.go's SSE route) that
+// type-asserts its http.ResponseWriter to http.Flusher would silently
+// get ok=false (embedding doesn't make a wrapper type satisfy an
+// interface for a type assertion the way it does for direct method
+// calls) and never flush, so the client would wait forever for even
+// the response headers to arrive — exactly what happened the first
+// time the watch route went through this same instrument/
+// withRequestLogging wrapping every other route already uses.
+func (s *statusRecorder) Flush() {
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 func instrument(reg *metrics.Registry, route string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}

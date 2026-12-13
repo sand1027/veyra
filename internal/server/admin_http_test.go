@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -651,6 +652,91 @@ func TestAdminAPI_Explain(t *testing.T) {
 	}
 	if out.DocumentsReturned != 1 {
 		t.Errorf("DocumentsReturned = %d, want 1", out.DocumentsReturned)
+	}
+}
+
+func TestAdminAPI_Watch_StreamsBacklogThenLiveEvents(t *testing.T) {
+	a := newAdminTestApp(t)
+	ctx := context.Background()
+	token := a.token(t, "app", "admin", auth.RoleDBAdmin)
+
+	db, err := a.app.dbs.Get(ctx, "app")
+	if err != nil {
+		t.Fatalf("dbs.Get() error: %v", err)
+	}
+	if _, err := db.Collections.InsertOne(ctx, "users", map[string]interface{}{"name": "Backlog"}); err != nil {
+		t.Fatalf("InsertOne() error: %v", err)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, a.baseURL+"/admin/v1/databases/app/watch?collection=users", nil)
+	if err != nil {
+		t.Fatalf("NewRequest() error: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET /watch error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Errorf("Content-Type = %q, want text/event-stream", ct)
+	}
+
+	events := make(chan admin.ChangeEventDTO, 10)
+	scanErrCh := make(chan error, 1)
+	go func() {
+		scanner := bufio.NewScanner(resp.Body)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if !strings.HasPrefix(line, "data: ") {
+				continue
+			}
+			var evt admin.ChangeEventDTO
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &evt); err != nil {
+				scanErrCh <- err
+				return
+			}
+			events <- evt
+		}
+		scanErrCh <- scanner.Err()
+	}()
+
+	first := readEventWithTimeout(t, events, 2*time.Second)
+	if first.DocumentID == "" || first.Collection != "users" || first.Op != "insert" {
+		t.Fatalf("first event = %+v, want the backlog insert", first)
+	}
+	if first.After["name"] != "Backlog" {
+		t.Errorf("first.After = %v, want name=Backlog", first.After)
+	}
+
+	if _, err := db.Collections.InsertOne(ctx, "users", map[string]interface{}{"name": "Live"}); err != nil {
+		t.Fatalf("InsertOne() error: %v", err)
+	}
+	second := readEventWithTimeout(t, events, 2*time.Second)
+	if second.After["name"] != "Live" {
+		t.Errorf("second.After = %v, want name=Live", second.After)
+	}
+}
+
+func readEventWithTimeout(t *testing.T, ch <-chan admin.ChangeEventDTO, timeout time.Duration) admin.ChangeEventDTO {
+	t.Helper()
+	select {
+	case evt := <-ch:
+		return evt
+	case <-time.After(timeout):
+		t.Fatalf("no event received within %s", timeout)
+		return admin.ChangeEventDTO{}
+	}
+}
+
+func TestAdminAPI_Watch_RequiresAuthentication(t *testing.T) {
+	a := newAdminTestApp(t)
+	resp, _ := a.get(t, "/admin/v1/databases/app/watch", "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401", resp.StatusCode)
 	}
 }
 
