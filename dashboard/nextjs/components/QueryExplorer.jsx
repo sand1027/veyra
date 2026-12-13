@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import ErrorBanner from "@/components/ErrorBanner";
-import EmptyState from "@/components/EmptyState";
 import JsonEditor from "@/components/JsonEditor";
+import ResultsView from "@/components/ResultsView";
 
 const HISTORY_LIMIT = 10;
 const DEFAULT_FILTER = "{\n  \n}";
@@ -21,7 +21,6 @@ export default function QueryExplorer({ database }) {
   const [collections, setCollections] = useState([]);
   const [collection, setCollection] = useState("");
   const [filterText, setFilterText] = useState(DEFAULT_FILTER);
-  const [view, setView] = useState("table");
   const [history, setHistory] = useState([]);
   const [state, setState] = useState({ phase: "idle", documents: [], explain: null, error: null });
 
@@ -84,8 +83,6 @@ export default function QueryExplorer({ database }) {
     setFilterText(entry.filter);
   }
 
-  const columns = Array.from(new Set(state.documents.flatMap((d) => Object.keys(d))));
-
   return (
     <div className="flex flex-col gap-4">
       <form onSubmit={handleRun} className="flex flex-col gap-2">
@@ -132,59 +129,7 @@ export default function QueryExplorer({ database }) {
       ) : null}
 
       {state.phase === "done" ? (
-        <section className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium text-foreground">Results ({state.documents.length})</h2>
-            <div className="flex overflow-hidden rounded-md border border-border text-xs">
-              <button
-                type="button"
-                onClick={() => setView("table")}
-                className={`px-2 py-1 ${view === "table" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-              >
-                Table
-              </button>
-              <button
-                type="button"
-                onClick={() => setView("json")}
-                className={`px-2 py-1 ${view === "json" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-              >
-                Raw JSON
-              </button>
-            </div>
-          </div>
-          {state.documents.length === 0 ? (
-            <EmptyState title="No matching documents" description="Adjust the filter and run again." />
-          ) : view === "json" ? (
-            <pre className="overflow-auto rounded-md border border-border bg-muted/30 p-3 text-xs">
-              {JSON.stringify(state.documents, null, 2)}
-            </pre>
-          ) : (
-            <div className="overflow-auto rounded-md border border-border">
-              <table className="w-full table-auto border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                    {columns.map((c) => (
-                      <th key={c} className="px-2 py-1.5 font-medium">
-                        {c}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {state.documents.map((doc, i) => (
-                    <tr key={doc._id || i} className="border-b border-border last:border-0">
-                      {columns.map((c) => (
-                        <td key={c} className="px-2 py-1.5 font-mono text-xs text-foreground">
-                          {c in doc ? JSON.stringify(doc[c]) : <span className="text-muted-foreground">—</span>}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+        <ResultsView documents={state.documents} emptyTitle="No matching documents" emptyDescription="Adjust the filter and run again." />
       ) : null}
 
       {history.length > 0 ? (
