@@ -622,8 +622,9 @@ func (x *HandshakeResponse) GetServerVersion() string {
 
 type AuthenticateRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Username      string                 `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
-	Password      string                 `protobuf:"bytes,2,opt,name=password,proto3" json:"password,omitempty"`
+	Database      string                 `protobuf:"bytes,1,opt,name=database,proto3" json:"database,omitempty"`
+	Username      string                 `protobuf:"bytes,2,opt,name=username,proto3" json:"username,omitempty"`
+	Password      string                 `protobuf:"bytes,3,opt,name=password,proto3" json:"password,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -656,6 +657,13 @@ func (x *AuthenticateRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use AuthenticateRequest.ProtoReflect.Descriptor instead.
 func (*AuthenticateRequest) Descriptor() ([]byte, []int) {
 	return file_internal_protocol_veyra_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *AuthenticateRequest) GetDatabase() string {
+	if x != nil {
+		return x.Database
+	}
+	return ""
 }
 
 func (x *AuthenticateRequest) GetUsername() string {
@@ -2962,10 +2970,11 @@ const file_internal_protocol_veyra_proto_rawDesc = "" +
 	"clientInfo\"r\n" +
 	"\x11HandshakeResponse\x126\n" +
 	"\x17server_protocol_version\x18\x01 \x01(\rR\x15serverProtocolVersion\x12%\n" +
-	"\x0eserver_version\x18\x02 \x01(\tR\rserverVersion\"M\n" +
+	"\x0eserver_version\x18\x02 \x01(\tR\rserverVersion\"i\n" +
 	"\x13AuthenticateRequest\x12\x1a\n" +
-	"\busername\x18\x01 \x01(\tR\busername\x12\x1a\n" +
-	"\bpassword\x18\x02 \x01(\tR\bpassword\"O\n" +
+	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12\x1a\n" +
+	"\busername\x18\x02 \x01(\tR\busername\x12\x1a\n" +
+	"\bpassword\x18\x03 \x01(\tR\bpassword\"O\n" +
 	"\x14AuthenticateResponse\x12#\n" +
 	"\rsession_token\x18\x01 \x01(\tR\fsessionToken\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\"U\n" +

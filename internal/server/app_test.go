@@ -29,8 +29,11 @@ func freePort(t *testing.T) int {
 func newTestApp(t *testing.T) (*App, string) {
 	t.Helper()
 	port := freePort(t)
+	grpcPort := freePort(t)
 	cfg := config.Default()
 	cfg.HTTPAddr = fmt.Sprintf("127.0.0.1:%d", port)
+	cfg.GRPCAddr = fmt.Sprintf("127.0.0.1:%d", grpcPort)
+	cfg.DataDir = t.TempDir()
 	cfg.ShutdownTimeout = 5 * time.Second
 
 	logger, err := logging.New(logging.Options{Level: "error", Format: "text"})

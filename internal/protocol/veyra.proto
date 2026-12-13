@@ -80,8 +80,9 @@ message HandshakeResponse {
 }
 
 message AuthenticateRequest {
-  string username = 1;
-  string password = 2;
+  string database = 1;
+  string username = 2;
+  string password = 3;
 }
 
 message AuthenticateResponse {

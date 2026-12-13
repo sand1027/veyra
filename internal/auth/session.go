@@ -9,10 +9,16 @@ import (
 // Session is an authenticated connection's identity, per
 // docs/API_AND_SDK_SPEC.md §3: issued once at Authenticate time, used
 // for every subsequent request on that connection, never re-sent as
-// credentials.
+// credentials. Database is the single database this session was
+// authenticated against — credentials are per-database
+// (docs/DEPLOYMENT_AND_SECURITY.md §6), so a session is scoped to
+// exactly one; accessing a different database requires a fresh
+// Authenticate call (the Go SDK does this automatically — see
+// sdk/go's Database method).
 type Session struct {
 	Username  string
 	Role      string
+	Database  string
 	IssuedAt  time.Time
 	ExpiresAt time.Time
 }
@@ -42,15 +48,16 @@ func NewSessionManager(ttl time.Duration) *SessionManager {
 	return &SessionManager{sessions: make(map[string]Session), ttl: ttl}
 }
 
-// Issue creates a new session for username/role, returning its token.
-func (m *SessionManager) Issue(username, role string) (string, error) {
+// Issue creates a new session for username/role scoped to database,
+// returning its token.
+func (m *SessionManager) Issue(username, role, database string) (string, error) {
 	token, err := RandomToken()
 	if err != nil {
 		return "", err
 	}
 	now := time.Now()
 	m.mu.Lock()
-	m.sessions[token] = Session{Username: username, Role: role, IssuedAt: now, ExpiresAt: now.Add(m.ttl)}
+	m.sessions[token] = Session{Username: username, Role: role, Database: database, IssuedAt: now, ExpiresAt: now.Add(m.ttl)}
 	m.mu.Unlock()
 	return token, nil
 }

@@ -7,7 +7,7 @@ import (
 
 func TestSessionManager_IssueAndValidate(t *testing.T) {
 	m := NewSessionManager(time.Hour)
-	token, err := m.Issue("alice", "ReadWrite")
+	token, err := m.Issue("alice", "ReadWrite", "app")
 	if err != nil {
 		t.Fatalf("Issue() error: %v", err)
 	}
@@ -16,8 +16,8 @@ func TestSessionManager_IssueAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Validate() error: %v", err)
 	}
-	if s.Username != "alice" || s.Role != "ReadWrite" {
-		t.Errorf("Validate() = %+v, want alice/ReadWrite", s)
+	if s.Username != "alice" || s.Role != "ReadWrite" || s.Database != "app" {
+		t.Errorf("Validate() = %+v, want alice/ReadWrite/app", s)
 	}
 }
 
@@ -30,7 +30,7 @@ func TestSessionManager_RejectsUnknownToken(t *testing.T) {
 
 func TestSessionManager_ExpiresSessions(t *testing.T) {
 	m := NewSessionManager(10 * time.Millisecond)
-	token, _ := m.Issue("alice", "ReadWrite")
+	token, _ := m.Issue("alice", "ReadWrite", "app")
 
 	time.Sleep(30 * time.Millisecond)
 	if _, err := m.Validate(token); err == nil {
@@ -40,7 +40,7 @@ func TestSessionManager_ExpiresSessions(t *testing.T) {
 
 func TestSessionManager_Revoke(t *testing.T) {
 	m := NewSessionManager(time.Hour)
-	token, _ := m.Issue("alice", "ReadWrite")
+	token, _ := m.Issue("alice", "ReadWrite", "app")
 	m.Revoke(token)
 
 	if _, err := m.Validate(token); err == nil {
@@ -52,7 +52,7 @@ func TestSessionManager_TokensAreUnique(t *testing.T) {
 	m := NewSessionManager(time.Hour)
 	seen := make(map[string]bool)
 	for i := 0; i < 1000; i++ {
-		token, err := m.Issue("user", "role")
+		token, err := m.Issue("user", "role", "app")
 		if err != nil {
 			t.Fatalf("Issue() error: %v", err)
 		}

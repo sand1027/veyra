@@ -9,18 +9,22 @@ import (
 	"net/http"
 	"time"
 
+	"golang.org/x/net/netutil"
+	"google.golang.org/grpc"
+
 	"veyra/internal/buildinfo"
 	"veyra/internal/config"
+	"veyra/internal/engine/storage"
 	"veyra/internal/observability/metrics"
 	"veyra/internal/observability/tracing"
+	"veyra/internal/protocol/veyrapb"
 )
 
 // App owns veyra-server's full process lifecycle: construction of its
-// observability stack, the administrative HTTP server, and coordinated
-// startup/shutdown. Later milestones extend App with the storage engine,
-// gRPC data-plane server, and background workers (compaction, CDC,
-// replication) rather than introducing a second lifecycle owner, so
-// there is exactly one place that knows the correct start/stop order.
+// observability stack, the administrative HTTP server, the data-plane
+// gRPC server, and coordinated startup/shutdown. There is exactly one
+// place (this type) that knows the correct start/stop order for every
+// component.
 type App struct {
 	cfg     config.Config
 	logger  *slog.Logger
@@ -28,6 +32,9 @@ type App struct {
 	tracer  *tracing.Provider
 
 	httpServer *http.Server
+	grpcServer *grpc.Server
+	dbs        *DatabaseSet
+	conns      *connectionTracker
 }
 
 // New assembles an App from cfg. It does not start anything network-
@@ -35,7 +42,17 @@ type App struct {
 func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *tracing.Provider) *App {
 	reg.BuildInfo.WithLabelValues(buildinfo.Version, buildinfo.Commit, buildinfo.GoVersion()).Set(1)
 
-	handler := NewHTTPHandler(logger, reg, cfg.MetricsEnabled)
+	httpHandler := NewHTTPHandler(logger, reg, cfg.MetricsEnabled)
+
+	dbs := NewDatabaseSet(cfg.DataDir, storage.Options{})
+	grpcDataServer := NewGRPCServer(dbs, logger)
+	conns := &connectionTracker{}
+
+	grpcSrv := grpc.NewServer(
+		grpc.ChainUnaryInterceptor(conns.unaryInterceptor, unaryTimeoutInterceptor),
+		grpc.ChainStreamInterceptor(conns.streamInterceptor),
+	)
+	veyrapb.RegisterVeyraDataServer(grpcSrv, grpcDataServer)
 
 	return &App{
 		cfg:     cfg,
@@ -44,12 +61,15 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 		tracer:  tracer,
 		httpServer: &http.Server{
 			Addr:              cfg.HTTPAddr,
-			Handler:           handler,
+			Handler:           httpHandler,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       15 * time.Second,
 			WriteTimeout:      15 * time.Second,
 			IdleTimeout:       60 * time.Second,
 		},
+		grpcServer: grpcSrv,
+		dbs:        dbs,
+		conns:      conns,
 	}
 }
 
@@ -58,16 +78,35 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 // startup error occurs. On return, every component has been shut down:
 // Run never leaves the process in a partially-stopped state.
 func (a *App) Run(ctx context.Context) error {
-	ln, err := net.Listen("tcp", a.httpServer.Addr)
+	httpLn, err := net.Listen("tcp", a.httpServer.Addr)
 	if err != nil {
-		return fmt.Errorf("server: listening on %s: %w", a.httpServer.Addr, err)
+		return fmt.Errorf("server: listening on %s (admin http): %w", a.httpServer.Addr, err)
 	}
 
-	serveErr := make(chan error, 1)
+	grpcLn, err := net.Listen("tcp", a.cfg.GRPCAddr)
+	if err != nil {
+		httpLn.Close()
+		return fmt.Errorf("server: listening on %s (grpc): %w", a.cfg.GRPCAddr, err)
+	}
+	// Connection limit (docs/DEPLOYMENT_AND_SECURITY.md §4.2): bound the
+	// number of simultaneous TCP connections the gRPC listener accepts,
+	// independent of the per-connection stream/request tracking
+	// connectionTracker does.
+	grpcLn = netutil.LimitListener(grpcLn, a.cfg.MaxConnections)
+
+	serveErr := make(chan error, 2)
 	go func() {
-		a.logger.Info("administrative http server listening", "addr", ln.Addr().String())
-		if err := a.httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serveErr <- err
+		a.logger.Info("administrative http server listening", "addr", httpLn.Addr().String())
+		if err := a.httpServer.Serve(httpLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr <- fmt.Errorf("admin http server: %w", err)
+			return
+		}
+		serveErr <- nil
+	}()
+	go func() {
+		a.logger.Info("data-plane grpc server listening", "addr", grpcLn.Addr().String(), "max_connections", a.cfg.MaxConnections)
+		if err := a.grpcServer.Serve(grpcLn); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			serveErr <- fmt.Errorf("grpc server: %w", err)
 			return
 		}
 		serveErr <- nil
@@ -81,7 +120,7 @@ func (a *App) Run(ctx context.Context) error {
 		a.logger.Info("shutdown signal received")
 	case err := <-serveErr:
 		if err != nil {
-			a.logger.Error("administrative http server failed", "error", err)
+			a.logger.Error("server failed", "error", err)
 			_ = a.Shutdown(context.Background())
 			return err
 		}
@@ -102,8 +141,26 @@ func (a *App) Shutdown(parent context.Context) error {
 
 	var errs []error
 
+	// GracefulStop blocks until in-flight RPCs finish or the ctx-based
+	// watchdog below forces a hard Stop — grpc.Server has no
+	// context-aware GracefulStop, so this goroutine+select is the
+	// standard pattern for bounding it by the shutdown timeout.
+	grpcStopped := make(chan struct{})
+	go func() {
+		a.grpcServer.GracefulStop()
+		close(grpcStopped)
+	}()
+	select {
+	case <-grpcStopped:
+	case <-ctx.Done():
+		a.grpcServer.Stop()
+	}
+
 	if err := a.httpServer.Shutdown(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("http server shutdown: %w", err))
+	}
+	if err := a.dbs.Close(); err != nil {
+		errs = append(errs, fmt.Errorf("closing databases: %w", err))
 	}
 	if a.tracer != nil {
 		if err := a.tracer.Shutdown(ctx); err != nil {

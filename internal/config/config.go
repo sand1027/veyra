@@ -32,8 +32,18 @@ type Config struct {
 	HTTPAddr string
 
 	// DataDir is the directory veyra-server stores all persistent data
-	// in (WAL, SSTables, manifest; populated starting Milestone 3).
+	// in: each named database gets its own subdirectory, each with its
+	// own WAL, SSTables, and manifest (internal/engine/storage, per
+	// database, via internal/server.DatabaseSet).
 	DataDir string
+
+	// GRPCAddr is the address the data-plane gRPC server
+	// (internal/server.GRPCServer) listens on.
+	GRPCAddr string
+
+	// MaxConnections bounds concurrent client connections to the gRPC
+	// data-plane server (docs/DEPLOYMENT_AND_SECURITY.md §4.2).
+	MaxConnections int
 
 	// LogLevel is one of "debug", "info", "warn", "error".
 	LogLevel string
@@ -62,6 +72,8 @@ func Default() Config {
 		LogFormat:       "text",
 		ShutdownTimeout: 10 * time.Second,
 		MetricsEnabled:  true,
+		GRPCAddr:        ":7000",
+		MaxConnections:  1000,
 	}
 }
 
@@ -106,6 +118,16 @@ func Load() (Config, error) {
 		}
 		cfg.MetricsEnabled = b
 	}
+	if v, ok := lookupEnv("GRPC_ADDR"); ok {
+		cfg.GRPCAddr = v
+	}
+	if v, ok := lookupEnv("MAX_CONNECTIONS"); ok {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: invalid %sMAX_CONNECTIONS %q: %w", EnvPrefix, v, err)
+		}
+		cfg.MaxConnections = n
+	}
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -134,6 +156,12 @@ func (c Config) Validate() error {
 	}
 	if c.ShutdownTimeout <= 0 {
 		return fmt.Errorf("config: SHUTDOWN_TIMEOUT must be positive, got %s", c.ShutdownTimeout)
+	}
+	if strings.TrimSpace(c.GRPCAddr) == "" {
+		return fmt.Errorf("config: GRPC_ADDR must not be empty")
+	}
+	if c.MaxConnections <= 0 {
+		return fmt.Errorf("config: MAX_CONNECTIONS must be positive, got %d", c.MaxConnections)
 	}
 	return nil
 }
