@@ -411,15 +411,84 @@ quietly accepted or hidden.
   index scans are correct and somewhat faster, not yet the
   order-of-magnitude win a real index should eventually provide.
 
-## Milestone 7 — Aggregation Engine ☐ Not started
+## Milestone 7 — Aggregation Engine ✅ Complete
 
-- [ ] Composable pipeline framework; `$match`/`$group`/`$project`/
-      `$sort`/`$limit`/`$skip`/`$count`/`$sum`/`$avg`/`$min`/`$max`/
-      `$unwind`.
-- [ ] `$match` pushdown into the query engine's index selection.
-- [ ] Memory limits with spill-to-disk.
-- [ ] Tests: every operator independently and in representative
-      multi-stage pipelines.
+- [x] `internal/engine/aggregation`: a composable `Stage` interface
+      (`Open(ctx, query.DocumentSource) (query.DocumentSource, error)`)
+      — the exact extensibility shape
+      `docs/INDEXING_AND_AGGREGATION.md` §9.2 calls for, reusing
+      `query.DocumentSource` (not a parallel iterator type) as the
+      concrete integration with Milestone 5's query engine.
+- [x] All required stages: `$match` (reuses `query.Parse`/`Evaluate`
+      verbatim — the same filter grammar as `Find`), `$project`
+      (include/exclude/rename, consistently-one-mode-only, validated
+      at compile time), `$sort` (single- or ordered-multi-field),
+      `$limit`/`$skip`, `$count`, `$sum`/`$avg`/`$min`/`$max`
+      accumulators inside `$group`, `$unwind`.
+- [x] `$match` pushdown: `Collections.Aggregate`
+      (`engine/collection/aggregate.go`) uses a leading `$match`
+      stage's filter to select an index-accelerated source via the
+      same `selectSource` Milestone 6 built for `Find` — verified
+      end-to-end (`TestAggregate_EndToEnd_WithMatchPushdown` checks
+      both the aggregation result *and* that `Explain` reports the
+      index was actually used, not just that the answer happened to
+      be right).
+- [x] Pipeline validation at compile time (`Compile`): unknown stage
+      names, unknown accumulators, missing `$group._id`, mixed
+      `$project` inclusion/exclusion, and an explicitly-rejected
+      ambiguous multi-key `$sort` map (see below) all fail before
+      execution starts, with a clear error.
+- [x] Memory limits: `$sort` (exact byte tracking, reusing the same
+      approach as the query engine's `SortOp`) and `$group`
+      (approximate, per-distinct-group accounting) both return
+      `ErrMemoryLimitExceeded` rather than growing unbounded —
+      **documented simplification**: fails clearly instead of
+      spilling to disk, the same trade-off already made and disclosed
+      for Milestone 5's query engine.
+- [x] Query cancellation: checked in every stage's per-document loop,
+      including during `$group`/`$count`/`$sort`'s eager consumption
+      inside `Open` (verified by a test that cancels before `Open` is
+      even called and confirms it fails immediately, not just on a
+      later `Next`).
+
+**Tests** (25 cases in `aggregation`, all passing under
+`go test -race`, plus the collection-layer integration test): every
+stage tested independently against an independently-reasoned expected
+result, representative multi-stage pipelines
+(`$match`+`$group`+`$sort`, `$sort`+`$skip`+`$limit`), accumulator
+edge cases (`$sum` of the literal `1` acting as a per-group counter,
+`$group` with a `nil` key producing one group over everything,
+`$avg`/`$min`/`$max` correctness), `$unwind`'s documented
+missing/non-array-skips-the-document behavior, and compile-time
+validation for every rejected case.
+
+**A real design/consistency bug found and fixed while writing
+`$group`'s implementation**: `$sort`'s original design accepted a
+plain `map[string]interface{}` for multi-field specs
+(`{"a": 1, "b": -1}`), but Go map iteration order is randomized —
+silently iterating it would have made multi-field sort precedence
+non-deterministic across runs, a correctness bug that would not show
+up as a test failure most of the time (exactly the dangerous kind).
+Caught during implementation, not by a flaky test this time: fixed by
+requiring multi-field sorts to use an ordered list of single-key
+documents (`[{"a":1},{"b":-1}]`) and rejecting an ambiguous multi-key
+map outright (`TestSortStage_RejectsAmbiguousMultiKeyMap`) rather than
+silently accepting non-deterministic input.
+
+**Known limitations carried forward**:
+- `$project` cannot drop `"_id"` from aggregation output — reusing
+  `engine/document.Document`, which requires a non-empty string `_id`
+  (Milestone 2's invariant), was judged not worth relaxing for this
+  one feature; documented in `project.go` rather than worked around.
+- `$group`'s output `"_id"` is always a string: a non-string group key
+  (a number, bool, or null) is stringified for the output document's
+  `_id`, for the same `Document` invariant reason. A consumer needing
+  the original typed key back must parse the string.
+- `$project`/`$group`/`$unwind` expressions are field-references or
+  literals only — no computed/arithmetic expressions, exactly the
+  scope `INDEXING_AND_AGGREGATION.md` §9.2 documents as MVP.
+- `$unwind` only supports a top-level field path, not a dotted one
+  (the same constraint `engine/document.Object.With` already has).
 
 ## Milestone 8 — Transaction and Concurrency Engine ☐ Not started
 
