@@ -16,7 +16,7 @@ const NAV_SECTIONS = [
   { href: "/", label: "Overview", enabled: true },
   { href: "/collections", label: "Collections", enabled: true },
   { href: "/query", label: "Query Explorer", enabled: false },
-  { href: "/indexes", label: "Indexes", enabled: false },
+  { href: "/indexes", label: "Indexes", enabled: true },
   { href: "/aggregation", label: "Aggregation", enabled: false },
   { href: "/changestreams", label: "Change Streams", enabled: false },
   { href: "/replication", label: "Replication", enabled: false },
