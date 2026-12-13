@@ -11,6 +11,7 @@ import (
 
 	"veyra/internal/auth"
 	"veyra/internal/buildinfo"
+	"veyra/internal/protocol"
 	"veyra/internal/protocol/veyrapb"
 )
 
@@ -21,7 +22,7 @@ import (
 // there has only ever been one version).
 const CurrentProtocolVersion = 1
 
-const sessionTokenMetadataKey = "veyra-session-token"
+const sessionTokenMetadataKey = protocol.SessionTokenMetadataKey
 
 // GRPCServer implements veyrapb.VeyraDataServer, the data-plane
 // service described in docs/API_AND_SDK_SPEC.md §1.

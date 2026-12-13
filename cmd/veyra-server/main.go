@@ -1,8 +1,8 @@
-// Command veyra-server runs a Veyra database node. At this milestone it
-// exposes only the administrative/health HTTP surface
-// (/healthz, /readyz, /version, /metrics); the storage engine and
-// data-plane protocol are added in later milestones per
-// docs/IMPLEMENTATION_ROADMAP.md.
+// Command veyra-server runs a Veyra database node: the administrative/
+// health HTTP surface (/healthz, /readyz, /version, /metrics) plus the
+// gRPC data-plane server (internal/protocol's VeyraData service) that
+// sdk/go and other clients connect to. CDC, replication, and offline
+// sync are added in later milestones per docs/IMPLEMENTATION_ROADMAP.md.
 package main
 
 import (

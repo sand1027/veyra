@@ -585,16 +585,121 @@ falls short of without saying so.
   writes already get real atomicity from `engine/storage.Put`/`Delete`
   without needing this package.
 
-## Milestone 9 — Database Server and Protocol ☐ Not started
+## Milestone 9 — Database Server and Protocol ✅ Complete
 
-- [ ] Versioned gRPC data-plane protocol (`internal/protocol`), per
-      `docs/API_AND_SDK_SPEC.md`.
-- [ ] Connection lifecycle, authentication, request validation,
-      timeouts, connection limits.
-- [ ] Go SDK (`sdk/go`): Connect/Disconnect/Database/Collection/CRUD/
-      index/aggregation/transaction methods, all context-aware, talking
-      to the real server over the real protocol (no in-process shortcut).
-- [ ] Tests: SDK integration tests against a live server process.
+- [x] Versioned gRPC data-plane protocol (`internal/protocol/veyra.proto`
+      → generated `internal/protocol/veyrapb`), per
+      `docs/API_AND_SDK_SPEC.md`. Custom `DocumentValue`/`DocumentObject`
+      (oneof-based, not `google.protobuf.Struct`) preserve int64 vs
+      float64 and field order, matching `engine/document.Value`
+      losslessly. `internal/protocol/convert.go` is the non-generated
+      conversion layer: `ValueToProto`/`ObjectToProto`/`DocumentToProto`
+      and their reverse, plus a deliberately loose, non-validating
+      encode/decode pair (`GoToProto`/`GoMapToObjectProto` and
+      `ValueToGo`/`ObjectToGo`/`FilterFromProto`) used for filters
+      (which legitimately carry `$`-prefixed operator keys that
+      `document.Object.ValidateKey` would reject) and for documents on
+      their way into/out of `engine/collection`'s map-based CRUD API.
+- [x] Connection lifecycle: `Handshake` (protocol version negotiation)
+      → `Authenticate` (per-database `database`+`username`+`password`,
+      backed by `internal/auth`'s argon2id-hashed credential store) →
+      session token (`internal/auth.SessionManager`, in-memory,
+      TTL-based) carried as `veyra-session-token` gRPC metadata on every
+      subsequent call. A session is scoped to the database it
+      authenticated against; using it against a different database is
+      rejected (`PermissionDenied`).
+- [x] `internal/server/grpc_server.go` + `grpc_crud.go` +
+      `grpc_aggregate.go` + `grpc_index.go` + `grpc_txn.go`: full
+      `GRPCServer` implementing every RPC in the `VeyraData` service —
+      collection management, CRUD (including streaming `Find`),
+      `Aggregate` (streaming) and `Explain`, index management, and a
+      **raw key-value transaction subset** (`BeginTransaction`/
+      `CommitTransaction`/`AbortTransaction`/`TxnInsertOne`/
+      `TxnFindByID`/`TxnUpdateByID`/`TxnDeleteByID`), each operation
+      addressed by `_id` rather than an arbitrary filter — this is
+      narrower than a full filter-matched transactional `UpdateMany`
+      because Milestone 8's `engine/transaction` was deliberately not
+      wired into `engine/collection`/indexing; that integration remains
+      future work, tracked in Milestone 8's own notes above.
+- [x] Request validation, timeouts (`grpc.ChainUnaryInterceptor`/
+      `ChainStreamInterceptor` enforcing a 30s default deadline, skipped
+      when the client already supplied one), and connection limits
+      (`golang.org/x/net/netutil.LimitListener`, default 1000), wired
+      into `internal/server/app.go`'s `App`, which now runs both the
+      HTTP admin server (Milestone 1) and this gRPC server side by
+      side, with graceful shutdown (`GracefulStop` bounded by a
+      force-`Stop()` watchdog).
+- [x] Go SDK (`sdk/go`, package `veyra`): `Connect`/`WithCredentials`,
+      `Client.Database`/`Close`, `Database.Collection` plus
+      `CreateCollection`/`DropCollection`/`ListCollections`,
+      `Collection.InsertOne`/`InsertMany`/`Find`/`FindOne`/`UpdateOne`/
+      `UpdateMany`/`DeleteOne`/`DeleteMany`/`ReplaceOne`/`Aggregate`/
+      `Explain`, `Collection.Indexes()` (`Create`/`Drop`/`List`), a
+      `Cursor` wrapping the gRPC server-streaming client, `Filter`/`M`/
+      `Set`/`Unset`/`Pipeline` plus operator constructors (`Gt`, `In`,
+      `And`, ...) matching `docs/API_AND_SDK_SPEC.md` §7's example
+      syntax, and `*veyra.Error` with stable `Code` values (§10) via
+      `translateGRPCError`. Every method takes `context.Context` first
+      and propagates cancellation through the gRPC call.
+  - `Database.WithTransaction(ctx, func(ctx, *Txn) error) error` plus
+    `Txn.InsertOne`/`FindByID`/`UpdateByID`/`DeleteByID`, scoped to one
+    document per call via `_id` — a narrower surface than
+    `API_AND_SDK_SPEC.md`'s abbreviated example (which reuses
+    `Collection.UpdateOne` inside the callback), chosen to match what
+    the server's raw-kv transaction RPCs actually support rather than
+    promise a filter-based transactional write the engine can't yet
+    do. Retries automatically on `CodeTransactionConflict`, up to 10
+    attempts, in a fresh transaction each time.
+  - `sdk/go` depends only on `internal/protocol` (generated types +
+    conversion helpers), `internal/auth`/`internal/server` types in its
+    *tests* (to stand up a real server), and the standard library plus
+    grpc-go — never on `internal/engine` directly, so the SDK is
+    exercised exactly the way an external client of `veyra-server`
+    would use it.
+- [x] Tests: `internal/server/grpc_integration_test.go` (13 tests, real
+      TCP listener + real `grpc.Server`, no in-process shortcut) covers
+      handshake, auth, session-database-scoping, full CRUD, ordered
+      `InsertMany` failure-stop, index management + `Explain`
+      access-path verification, `Aggregate`, and the full transaction
+      lifecycle including conflict-driven abort and request-timeout
+      enforcement. `sdk/go/sdk_test.go` (8 tests) repeats this at the
+      SDK's own public-API surface: connect-with-bad-credentials,
+      insert/find/update/delete, index creation + unique-violation +
+      `Explain`, aggregation (`$group`+`$sum`+`$sort`), a committing
+      transaction, an aborting transaction (verifying the rollback),
+      and context-cancellation. Both suites run clean under `go test
+      -race` across repeated fresh runs.
+- **Real bugs found and fixed this milestone:**
+  1. `FilterFromProto` originally reused `ObjectFromProto`+
+     `document.ToGo`, which silently turned any `$`-prefixed operator
+     clause into an empty object (`document.Object.ValidateKey`
+     rejects `$`-prefixed keys, correctly, for *stored* documents, but
+     a filter legitimately consists of them). Fixed with a dedicated
+     loose conversion (`filterObjectFromProto`/`filterValueFromProto`)
+     that never constructs a `document.Object`.
+  2. `GoToProto`'s encode-side type switch only matched the exact type
+     `map[string]interface{}`, not any type merely *defined as* that
+     shape — so every nested `veyra.M` built by the SDK's own operator
+     constructors (`Gt`, `In`, `$group` specs, ...) was rejected as an
+     "unsupported Go type", found by `sdk/go`'s own
+     `TestSDK_InsertFindUpdateDelete`/`TestSDK_Aggregate` tests, not
+     anticipated during design. Fixed with a `reflect`-based fallback
+     in `internal/protocol.GoToProto` that handles any map/slice-kind
+     value generically, not just the SDK's specific named types.
+- **Known limitations carried forward:**
+  - TLS is not implemented server-side yet (`grpc.NewServer()` with no
+    transport credentials); `sdk/go`'s `Connect` already negotiates TLS
+    client-side when the connection URL's host isn't loopback, so
+    enabling it server-side is additive, not a protocol change.
+  - Transactions are raw-key-value and `_id`-scoped only (see above);
+    `Watch`/change-stream and node-to-node replication RPCs from
+    `API_AND_SDK_SPEC.md` §1 are Milestone 10/11 work and not yet in
+    `veyra.proto`.
+  - `$sum`/`$avg` always produce a `float64` result regardless of
+    whether the summed values were all integers (an
+    `engine/aggregation` Milestone 7 simplification, not new to this
+    milestone) — `sdk/go` callers decoding aggregation output should
+    expect `float64`, not `int64`, for these fields.
 
 ## Milestone 10 — CDC Engine ☐ Not started
 
