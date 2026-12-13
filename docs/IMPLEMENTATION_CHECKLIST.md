@@ -79,22 +79,117 @@ unused), no auth on the admin API, `/readyz` not yet distinct from
 - [ ] Tests: round-trip, nested structures, large documents, invalid
       documents, format-version compatibility.
 
-## Milestone 3 — Storage Engine ☐ Not started
+## Milestone 3 — Storage Engine ✅ Complete (benchmarks pending)
 
-- [ ] WAL (append, fsync, segment rotation, checksum, replay).
-- [ ] Memtable (concurrent skip list).
-- [ ] SSTable (writer/reader, block format, block index, bloom filter).
-- [ ] Manifest (atomic metadata updates, `CURRENT` pointer).
-- [ ] Flush, leveled compaction, tombstone handling.
-- [ ] Crash recovery from WAL + manifest.
-- [ ] Format versioning on every persistent structure.
-- [ ] Tests: crash-during-write recovery, corrupted-file handling,
-      concurrent read/write (`-race`), compaction correctness, tombstone
-      GC safety, WAL truncation/recovery.
-- [ ] Benchmarks: sequential/random writes, point reads, range scans.
+- [x] WAL (`internal/engine/wal`): append, fsync-per-commit, segment
+      rotation, CRC32C per record, replay with torn-tail truncation on
+      reopen.
+- [x] Memtable (`internal/engine/memtable`): skip list keyed by (key
+      asc, sequence desc), `RWMutex`-guarded (documented deviation from
+      the design doc's lock-free aspiration — see the package doc
+      comment).
+- [x] SSTable (`internal/engine/sstable`): writer/reader, 4 KiB data
+      blocks with per-block CRC32C, index block, Bloom filter
+      (from-scratch, double-hashing), whole-file footer checksum, LRU
+      block cache.
+- [x] Manifest (`internal/engine/storage/manifest.go`): checksummed
+      append-only edit log, `CURRENT` pointer updated via
+      write-temp-then-rename (atomic), size-bounded rewrite/compaction
+      of the edit log itself.
+- [x] Flush (background goroutine per flush, with backpressure via
+      `sync.Cond` once both the active and one in-flight immutable
+      memtable are full) and compaction (full-merge of all live tables
+      once a count threshold is hit — **documented simplification**:
+      not true multi-level leveled compaction yet; see
+      `compaction.go`'s doc comment and `STORAGE_ENGINE_DESIGN.md`'s
+      ADR-0001 revisit criteria).
+- [x] Tombstones: recorded as versioned delete markers; physically
+      dropped during full-merge compaction (safe at this milestone
+      because no concurrent MVCC snapshot reader exists yet — revisit
+      when Milestone 8 adds snapshot reads that might span a
+      compaction).
+- [x] Crash recovery: manifest replay → open referenced SSTables →
+      replay only WAL records newer than the manifest's checkpoint.
+- [x] Format versioning: WAL segment header, SSTable footer, and
+      manifest file each carry their own version byte.
+- [x] Checksums: CRC32C per WAL record, per SSTable data block (checked
+      on every read, not just at open), and whole-file for the SSTable
+      footer and manifest edits.
+- [x] Concurrency: `Storage` is `RWMutex`-guarded; writes serialize,
+      reads run concurrently; flush/compaction only take the exclusive
+      lock for their brief metadata-commit step, not for the actual
+      merge/flush I/O.
 
-**Gate**: do not proceed to Milestone 4 until storage correctness is
-demonstrated per the tests above, per the brief's explicit instruction.
+**Tests** (all passing under `go test -race`, including repeated-fresh-run
+flake checks — 25/25 clean after the fix below):
+- `internal/engine/wal`: round-trip, segment rotation, checksum
+  corruption detection, torn-tail truncation + continued use,
+  concurrent-append LSN uniqueness, and a **real OS-level crash test**
+  (`crash_test.go`: execs the test binary as a subprocess, SIGKILLs it
+  mid-write, verifies recovery in the parent process).
+- `internal/engine/memtable`: ordering, snapshot (`GetAtOrBelow`)
+  visibility, concurrent put/get under `-race`, and a randomized
+  model-based property test (`TestMemtable_RandomizedModelCheck`)
+  checking 5,000 random operations against a reference map.
+- `internal/engine/sstable`: round-trip, out-of-order-write rejection,
+  multi-block iteration, whole-file corruption detection, per-block
+  corruption detection, Bloom filter false-negative/false-positive-rate
+  checks, block cache hit/eviction behavior.
+- `internal/engine/storage`: basic CRUD, flush-then-read, clean-restart
+  recovery (both from-SSTable and from-unflushed-WAL paths), compaction
+  correctness (including tombstone collapse), concurrent read/write
+  under `-race`, corrupted-SSTable detection at `Open`, corrupted-WAL-tail
+  recovery, and a **real OS-level crash test** through the full
+  `Storage` API (not just the WAL layer in isolation).
+- `internal/engine/document`'s codec also has a native Go fuzz target
+  (`FuzzUnmarshal`), run for 30s (10.7M executions, zero panics) as part
+  of this milestone's verification, since the storage layer's recovery
+  path depends on that codec never panicking on malformed bytes.
+
+**A real bug found and fixed during testing** (documented here per the
+brief's "if an implementation reveals a design flaw, document the
+issue" instruction — this was an implementation bug, not a fundamental
+architecture change, so no ADR was needed): the first version of
+compaction re-numbered each surviving key's sequence number with a
+fresh local counter on every compaction pass. This silently broke
+cross-generation recency comparison — a key's version from an earlier
+compaction (small renumbered sequence) could incorrectly "win" over a
+genuinely newer, not-yet-compacted version (large real WAL-LSN-derived
+sequence) the *next* time compaction ran. It surfaced as a real,
+intermittent (~1-in-8 runs) test failure under `-race`, not a
+hypothetical. Root-caused via repeated fresh test runs (`-count=1`) and
+fixed by (1) always preserving a surviving version's *original*
+sequence number through any number of compactions instead of
+re-numbering, and (2) removing `Storage.Get`'s unsafe assumption that
+"the last table in the slice is the newest" (a related issue: a
+compaction's output can be assigned a smaller file ID than a table a
+concurrent flush added that it didn't include) — `Get` now compares
+actual sequence numbers across every source that has the key, never
+infers recency from table position. 25/25 fresh test runs passed after
+the fix; 0/15 passed reliably before it.
+
+**Benchmarks**: not yet run — tracked as the remaining open item for
+this milestone (sequential/random writes, point reads, range scans,
+per `docs/PRODUCT_SPEC.md` §8/§10 methodology). No performance numbers
+are claimed anywhere until they exist.
+
+**Known limitations carried forward**:
+- Compaction is single-level full-merge, not leveled (see above).
+- No background retry if a flush/compaction fails
+  (`Storage.LastBackgroundError` surfaces it; recovery is "restart the
+  process," which replays the WAL fresh).
+- `Scanner` (full/range scan) does not yet pin SSTable readers against
+  a concurrent compaction closing them mid-scan; safe for the
+  short-lived scans used in tests and this milestone, documented as a
+  follow-up for when the query engine (Milestone 5) needs long-lived
+  cursors.
+- Memtable concurrency uses a plain `RWMutex`, not the lock-free
+  atomic-pointer design `STORAGE_ENGINE_DESIGN.md` describes
+  aspirationally (see that package's doc comment).
+
+**Gate satisfied**: storage correctness demonstrated per the tests
+above, including two real crash tests and a real concurrency bug found
+and fixed — proceeding to Milestone 4.
 
 ## Milestone 4 — CRUD Operations ☐ Not started
 

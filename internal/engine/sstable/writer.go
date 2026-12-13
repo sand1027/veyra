@@ -64,7 +64,7 @@ func (w *Writer) Add(key []byte, seq uint64, value []byte, tombstone bool) error
 	if len(key) == 0 {
 		return fmt.Errorf("sstable: entry key must not be empty")
 	}
-	if w.haveLast && compositeCompare(w.lastKey, w.lastSeq, key, seq) >= 0 {
+	if w.haveLast && CompositeCompare(w.lastKey, w.lastSeq, key, seq) >= 0 {
 		return fmt.Errorf("sstable: entries must be added in strictly increasing (key asc, seq desc) order; got (%q,%d) after (%q,%d)", key, seq, w.lastKey, w.lastSeq)
 	}
 
@@ -237,11 +237,15 @@ func appendInt64(buf []byte, v int64) []byte {
 	return append(buf, b[:]...)
 }
 
-// compositeCompare mirrors memtable's (key asc, seq desc) ordering
+// CompositeCompare mirrors memtable's (key asc, seq desc) ordering
 // without creating a package dependency on internal/engine/memtable —
 // the two packages are sibling layers of the storage engine and this
-// comparator is a handful of lines, not worth coupling them over.
-func compositeCompare(aKey []byte, aSeq uint64, bKey []byte, bSeq uint64) int {
+// comparator is a handful of lines, not worth coupling them over. It
+// is exported so the engine/storage façade (which legitimately depends
+// on both this package and memtable) can reuse the same ordering
+// definition for its own merge logic (compaction) instead of
+// duplicating it a third time.
+func CompositeCompare(aKey []byte, aSeq uint64, bKey []byte, bSeq uint64) int {
 	if c := bytes.Compare(aKey, bKey); c != 0 {
 		return c
 	}
