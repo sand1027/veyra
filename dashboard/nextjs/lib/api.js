@@ -86,3 +86,49 @@ export async function getReadiness() {
 export async function getVersion() {
   return fetchBackend("/version");
 }
+
+/**
+ * login calls the backend's admin login (internal/server/admin_http.go
+ * POST /admin/v1/login) directly — the one call this module makes
+ * before any session exists, so it can't go through
+ * fetchBackendAuthed below.
+ */
+export async function login({ database, username, password }) {
+  return fetchBackend("/admin/v1/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ database, username, password }),
+  });
+}
+
+/**
+ * logout revokes a session token. Never throws on the backend call
+ * failing — logging out is best-effort from the browser's point of
+ * view; the cookie is cleared regardless (see app/api/logout/route.js).
+ */
+export async function logout(token) {
+  try {
+    await fetchBackend("/admin/v1/logout", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    // best-effort, see doc comment
+  }
+}
+
+/**
+ * fetchBackendAuthed is fetchBackend plus the session's bearer token
+ * — what every admin/v1 call beyond login needs. Takes the session
+ * explicitly (rather than reading the cookie itself) so callers that
+ * already fetched the session via lib/session.js's readSession don't
+ * pay for a second cookie read, and so this module stays usable from
+ * contexts (tests) that construct a session without going through
+ * next/headers at all.
+ */
+export async function fetchBackendAuthed(session, path, { headers, ...init } = {}) {
+  return fetchBackend(path, {
+    ...init,
+    headers: { ...headers, Authorization: `Bearer ${session.token}` },
+  });
+}

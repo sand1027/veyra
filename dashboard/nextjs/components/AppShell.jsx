@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Database } from "lucide-react";
+import LogoutButton from "@/components/LogoutButton";
 
 /**
  * AppShell is the dashboard's persistent layout: top bar + sidebar
@@ -24,7 +25,7 @@ const NAV_SECTIONS = [
   { href: "/settings", label: "Settings", enabled: false },
 ];
 
-export default function AppShell({ children }) {
+export default function AppShell({ children, session }) {
   return (
     <div className="flex min-h-screen">
       <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-card">
@@ -56,8 +57,17 @@ export default function AppShell({ children }) {
             ),
           )}
         </nav>
-        <div className="border-t border-border p-3 text-[11px] text-muted-foreground">
-          Local development instance
+        <div className="flex flex-col gap-2 border-t border-border p-3 text-[11px] text-muted-foreground">
+          {session ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate" title={`${session.username} on ${session.database}`}>
+                <span className="font-mono text-foreground">{session.username}</span> · {session.database}
+              </span>
+              <LogoutButton />
+            </div>
+          ) : (
+            "Local development instance"
+          )}
         </div>
       </aside>
       <div className="flex flex-1 flex-col">
