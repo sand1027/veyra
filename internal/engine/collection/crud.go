@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"veyra/internal/engine/document"
+	"veyra/internal/engine/indexing"
 )
 
 // InsertOneResult is returned by InsertOne.
@@ -51,6 +52,19 @@ func (c *Collections) InsertOne(ctx context.Context, collectionName string, doc 
 		return InsertOneResult{}, err
 	} else if found {
 		return InsertOneResult{}, fmt.Errorf("%w: %q", ErrDuplicateKey, d.ID())
+	}
+
+	// Index maintenance happens *before* the document's own data key is
+	// written, so a unique-index violation (detected inside
+	// MaintainOnWrite) prevents the insert from taking effect at all —
+	// there is no transaction manager yet (Milestone 8) to make this a
+	// single atomic commit, so the ordering itself is what keeps a
+	// rejected insert from leaving a visible, inconsistent document
+	// behind. The remaining, documented gap is a process crash exactly
+	// between this call succeeding and the Put below — see
+	// indexing.MaintainOnWrite's doc comment.
+	if err := indexing.MaintainOnWrite(ctx, c.store, collectionName, nil, &d); err != nil {
+		return InsertOneResult{}, err
 	}
 
 	encoded, err := document.MarshalDocument(d)
@@ -186,6 +200,9 @@ func (c *Collections) update(ctx context.Context, collectionName string, filter 
 		if err != nil {
 			return result, err
 		}
+		if err := indexing.MaintainOnWrite(ctx, c.store, collectionName, &d, &updated); err != nil {
+			return result, err
+		}
 		encoded, err := document.MarshalDocument(updated)
 		if err != nil {
 			return result, fmt.Errorf("collection: encoding updated document: %w", err)
@@ -234,6 +251,9 @@ func (c *Collections) deleteDocs(ctx context.Context, collectionName string, fil
 		}
 		if !ok {
 			continue
+		}
+		if err := indexing.MaintainOnWrite(ctx, c.store, collectionName, &d, nil); err != nil {
+			return result, err
 		}
 		if err := c.store.Delete(ctx, dataKey(collectionName, d.ID())); err != nil {
 			return result, err
@@ -285,6 +305,10 @@ func (c *Collections) ReplaceOne(ctx context.Context, collectionName string, fil
 	newDoc, err := document.FromObject(obj)
 	if err != nil {
 		return ReplaceOneResult{MatchedCount: 1}, fmt.Errorf("collection: invalid replacement document: %w", err)
+	}
+
+	if err := indexing.MaintainOnWrite(ctx, c.store, collectionName, &doc, &newDoc); err != nil {
+		return ReplaceOneResult{MatchedCount: 1}, err
 	}
 
 	encoded, err := document.MarshalDocument(newDoc)

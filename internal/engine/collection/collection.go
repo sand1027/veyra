@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"veyra/internal/engine/document"
+	"veyra/internal/engine/indexing"
 	"veyra/internal/engine/storage"
 )
 
@@ -124,6 +125,16 @@ func (c *Collections) DropCollection(ctx context.Context, name string) error {
 	}
 	if !found {
 		return fmt.Errorf("%w: %q", ErrCollectionNotFound, name)
+	}
+
+	indexes, err := indexing.ListIndexes(ctx, c.store, name)
+	if err != nil {
+		return err
+	}
+	for _, idx := range indexes {
+		if err := indexing.DropIndex(ctx, c.store, name, idx.Name); err != nil {
+			return fmt.Errorf("collection: dropping index %q during collection drop: %w", idx.Name, err)
+		}
 	}
 
 	keys, err := c.collectionDataKeys(ctx, name)

@@ -56,9 +56,11 @@ func (c *Collections) NewScanSource(ctx context.Context, collectionName string) 
 }
 
 // Query runs q (the real query engine's Query type, not the Milestone
-// 4 Filter) against collectionName and returns a cursor.
+// 4 Filter) against collectionName and returns a cursor. It uses a
+// Ready index when one usefully covers the filter (see selectSource in
+// index.go), falling back to a full collection scan otherwise.
 func (c *Collections) Query(ctx context.Context, collectionName string, q query.Query, opts query.ExecuteOptions) (*query.Cursor, error) {
-	src, err := c.NewScanSource(ctx, collectionName)
+	src, _, err := c.selectSource(ctx, collectionName, q.Filter)
 	if err != nil {
 		return nil, err
 	}
@@ -66,11 +68,19 @@ func (c *Collections) Query(ctx context.Context, collectionName string, q query.
 }
 
 // Explain reports the plan query.Explain would produce for q against
-// collectionName.
+// collectionName, with AccessPath corrected to reflect the actual
+// index-vs-collection-scan decision made by selectSource (query.Explain
+// itself has no idea indexes exist, by design — see
+// docs/IMPLEMENTATION_CHECKLIST.md's Milestone 5 notes on the
+// query/collection module boundary).
 func (c *Collections) Explain(ctx context.Context, collectionName string, q query.Query, opts query.ExplainOptions) (*query.ExplainResult, error) {
-	src, err := c.NewScanSource(ctx, collectionName)
+	src, accessPath, err := c.selectSource(ctx, collectionName, q.Filter)
 	if err != nil {
 		return nil, err
 	}
-	return query.Explain(ctx, src, q, opts)
+	result, err := query.Explain(ctx, src, q, opts)
+	if result != nil {
+		result.AccessPath = accessPath
+	}
+	return result, err
 }

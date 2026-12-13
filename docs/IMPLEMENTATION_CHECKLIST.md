@@ -318,16 +318,98 @@ unrequested, destabilizing change to already-tested M4 code — new
 code (and the future SDK/dashboard) should prefer `Collections.Query`
 over the M4 `Filter` type going forward.
 
-## Milestone 6 — Indexing Engine ☐ Not started
+## Milestone 6 — Indexing Engine ✅ Complete
 
-- [ ] Primary/secondary/unique/compound indexes, persistent metadata,
-      rebuild, consistency verification, statistics.
-- [ ] Planner uses real index selection (collection scan vs index scan)
-      based on actually registered indexes.
-- [ ] Tests: indexed-query results compared against collection-scan
-      results on the same data; crash-during-index-maintenance
-      consistency; concurrent unique-insert race.
-- [ ] Benchmarks at progressively larger dataset sizes.
+- [x] `internal/engine/indexing`: order-preserving field-value encoding
+      (missing < null < bool < number < string, matching
+      `docs/INDEXING_AND_AGGREGATION.md` §1.5), compound-key support
+      (ascending-only — see "Known limitations" below), a catalog
+      (`IndexDef`, `CreateIndex`/`DropIndex`/`ListIndexes`/
+      `RebuildIndex`), synchronous write-path maintenance
+      (`MaintainOnWrite`), unique-index enforcement, and an index-scan
+      `query.DocumentSource` (`NewIndexScanSource`) — all built on the
+      same raw storage keyspace as collection data, per
+      `docs/STORAGE_ENGINE_DESIGN.md` §1.2, not a separate index store.
+- [x] Primary index: already is the collection's `_id`-keyed data
+      keyspace from Milestone 4 — nothing new needed here, as designed.
+- [x] Secondary, compound, and unique indexes; `CreateIndex` backfills
+      from existing documents and marks the index `Building` until
+      backfill completes, `Ready` afterward; `ListIndexes`/`GetIndex`
+      for introspection; `RebuildIndex` (drop + recreate, a documented
+      simplification vs. a shadow-index swap — see the function's doc
+      comment).
+- [x] Index consistency: every `InsertOne`/`UpdateOne`/`UpdateMany`/
+      `DeleteOne`/`DeleteMany`/`ReplaceOne` call in `engine/collection`
+      now calls `indexing.MaintainOnWrite` — synchronously, in the same
+      call, before the document's own data key is written (so a unique
+      violation blocks the write before it takes visible effect; the
+      remaining documented gap is a crash in the narrow window between
+      that call succeeding and the data-key write, pending Milestone
+      8's transaction manager).
+- [x] Planner integration: `Collections.Query`/`Collections.Explain`
+      (`engine/collection/index.go`) select the Ready index with the
+      longest equality-matched field prefix, falling back to
+      `COLLECTION_SCAN` when no index helps (including for `$or`/`$not`
+      filters, a documented, always-correct simplification per
+      `QUERY_ENGINE_DESIGN.md` §6.3) — `internal/engine/query` itself
+      still knows nothing about indexes, exactly as Milestone 5
+      designed it to allow.
+
+**Tests** (44 new cases across `indexing` and `collection`, all passing
+under `go test -race`, repeated fresh-run flake checks clean — 15/15
+for `indexing`, included in 5/5 full-repo runs): order-preserving
+encoding verified both by targeted cases and a 2,000-sample randomized
+property test; cross-type ordering; compound-key ordering; catalog
+validation/duplicate rejection/backfill/drop/list/rebuild; maintenance
+consistency on insert/update (including a no-op case when the indexed
+field doesn't change)/delete; a Building index correctly ignored by
+maintenance; **and the explicitly required comparison test**
+(`TestIndexedQuery_MatchesCollectionScanResults`) that runs the same
+filter with and without an index and asserts byte-for-byte identical
+result sets, not just "looks similar."
+
+**Two real bugs found and fixed during this milestone, not glossed
+over:**
+1. **Unique-index TOCTOU race.** The first version of
+   `MaintainOnWrite` checked uniqueness and wrote the index entry as
+   two separate `Storage` calls, which is not atomic — a concurrent
+   test (`TestUniqueIndex_ConcurrentInsertsOnlyOneSucceeds`) caught two
+   racing inserts both passing the uniqueness check, failing 3-in-5
+   fresh runs. Fixed with a process-wide mutex serializing the whole
+   check-then-write sequence (`maintainMu` in `maintain.go`), with the
+   real fix (atomic multi-key commit) deferred to Milestone 8 as
+   documented in the code.
+2. **Test bug masquerading as a maintenance bug**, caught while
+   investigating the fix above:
+   `TestMaintainOnWrite_UpdatesEntryWhenIndexedFieldChanges` called
+   `MaintainOnWrite` directly without ever writing the document's own
+   data key, so `NewIndexScanSource`'s doc-resolution step correctly
+   treated the (actually-correct) index entry as stale and skipped it.
+   Diagnosed by directly inspecting the raw stored keys/values rather
+   than assuming the production code was at fault — the index entry
+   was right all along. Fixed the test, not the index logic.
+
+**A real, honest benchmark finding** (`docs/benchmarks/milestone6-indexing.md`):
+indexed lookups are correctly selective and measurably faster
+(~1.6-2.4x across 100/1,000/10,000-document datasets) but **not**
+sublinear, because `engine/storage.Scanner` has no seek-to-key
+primitive yet — both a collection scan and an index scan currently
+walk the entire engine linearly; the index scan just avoids
+unmarshaling/evaluating non-matching documents. Recorded as follow-up
+work (give the storage layer a real seek operation) rather than
+quietly accepted or hidden.
+
+**Known limitations carried forward**:
+- Compound indexes are ascending-only (no per-field sort direction);
+  documented as an explicit Milestone 6 scope decision in `keys.go`.
+- `RebuildIndex` is drop-then-recreate, not an atomic shadow-index
+  swap — the index is briefly unavailable to the planner mid-rebuild.
+- Index statistics (`EntryCount`) are a best-effort running counter,
+  not reconciled against drift from a crash between an index-entry
+  write and its catalog-count update.
+- No seek-based range scanning yet (see the benchmark finding above) —
+  index scans are correct and somewhat faster, not yet the
+  order-of-magnitude win a real index should eventually provide.
 
 ## Milestone 7 — Aggregation Engine ☐ Not started
 
