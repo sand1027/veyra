@@ -1,0 +1,48 @@
+# Local development/testing only (see docs/IMPLEMENTATION_ROADMAP.md
+# Milestone 1 and Milestone 13; production/cloud deployment is out of
+# scope for this phase). Docker is optional: `go run ./cmd/veyra-server`
+# and `npm run dev` (in dashboard/nextjs) work without it.
+#
+# Usage:
+#   docker compose up --build
+#
+# veyra-server:  http://localhost:8080  (/healthz, /readyz, /version, /metrics)
+# dashboard:     http://localhost:3000
+
+services:
+  veyra-server:
+    build:
+      context: .
+      dockerfile: deployments/docker/Dockerfile.server
+    ports:
+      - "8080:8080"
+    environment:
+      VEYRA_HTTP_ADDR: ":8080"
+      VEYRA_LOG_FORMAT: "json"
+      VEYRA_LOG_LEVEL: "info"
+      VEYRA_ENVIRONMENT: "development"
+    volumes:
+      - veyra-data:/var/lib/veyra/data
+    # No Docker HEALTHCHECK is declared: the server's base image
+    # (gcr.io/distroless/static) has no shell or HTTP client to exec one
+    # with, and `dashboard` below only depends on startup order, not a
+    # health condition. Check readiness manually with
+    # `curl http://localhost:8080/readyz`, or from the dashboard's
+    # Overview page. A real healthcheck mechanism (e.g. a dedicated
+    # `veyra-cli healthcheck` subcommand invoked via Docker's exec-form
+    # CMD, which needs no shell) is tracked as follow-up work, not
+    # implemented here.
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: deployments/docker/Dockerfile.frontend
+    ports:
+      - "3000:3000"
+    environment:
+      VEYRA_API_BASE_URL: "http://veyra-server:8080"
+    depends_on:
+      - veyra-server
+
+volumes:
+  veyra-data:

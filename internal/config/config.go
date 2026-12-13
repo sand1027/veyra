@@ -1,0 +1,147 @@
+// Package config loads Veyra's runtime configuration from environment
+// variables (and, optionally, a config file), applying defaults and
+// validation. All configuration is environment-driven: no credential or
+// connection value is ever hardcoded in source.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// EnvPrefix is prepended to every environment variable Veyra reads.
+const EnvPrefix = "VEYRA_"
+
+// Config is the complete runtime configuration for veyra-server.
+//
+// Every field has a sensible local-development default so the server can
+// start with zero configuration, per Milestone 1's acceptance criteria.
+// Fields are added incrementally as later milestones need them (storage
+// directory, auth, replication, etc.) rather than speculatively.
+type Config struct {
+	// Environment is a free-form deployment label ("development",
+	// "production", ...), used only to select human-friendly defaults
+	// (e.g. log format); it has no effect on feature availability.
+	Environment string
+
+	// HTTPAddr is the address the administrative/health HTTP server
+	// listens on (host:port). Also serves /metrics.
+	HTTPAddr string
+
+	// DataDir is the directory veyra-server stores all persistent data
+	// in (WAL, SSTables, manifest; populated starting Milestone 3).
+	DataDir string
+
+	// LogLevel is one of "debug", "info", "warn", "error".
+	LogLevel string
+
+	// LogFormat is one of "json" (default, machine-parseable) or "text"
+	// (human-friendly, used for local development).
+	LogFormat string
+
+	// ShutdownTimeout bounds how long graceful shutdown waits for
+	// in-flight work to finish before forcing an exit.
+	ShutdownTimeout time.Duration
+
+	// MetricsEnabled toggles whether /metrics is served. Always true by
+	// default; exists so a deployment can disable it explicitly.
+	MetricsEnabled bool
+}
+
+// Default returns the configuration used when no environment variables
+// are set, suitable for `go run ./cmd/veyra-server` with no setup.
+func Default() Config {
+	return Config{
+		Environment:     "development",
+		HTTPAddr:        ":8080",
+		DataDir:         "./data",
+		LogLevel:        "info",
+		LogFormat:       "text",
+		ShutdownTimeout: 10 * time.Second,
+		MetricsEnabled:  true,
+	}
+}
+
+// Load builds a Config starting from Default() and overriding any field
+// whose corresponding VEYRA_* environment variable is set. It returns an
+// error if a set variable fails to parse or the resulting configuration
+// fails Validate.
+func Load() (Config, error) {
+	cfg := Default()
+
+	if v, ok := lookupEnv("ENVIRONMENT"); ok {
+		cfg.Environment = v
+		// In production, default log format to JSON unless the operator
+		// overrides it explicitly below.
+		if strings.EqualFold(v, "production") {
+			cfg.LogFormat = "json"
+		}
+	}
+	if v, ok := lookupEnv("HTTP_ADDR"); ok {
+		cfg.HTTPAddr = v
+	}
+	if v, ok := lookupEnv("DATA_DIR"); ok {
+		cfg.DataDir = v
+	}
+	if v, ok := lookupEnv("LOG_LEVEL"); ok {
+		cfg.LogLevel = v
+	}
+	if v, ok := lookupEnv("LOG_FORMAT"); ok {
+		cfg.LogFormat = v
+	}
+	if v, ok := lookupEnv("SHUTDOWN_TIMEOUT"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: invalid %sSHUTDOWN_TIMEOUT %q: %w", EnvPrefix, v, err)
+		}
+		cfg.ShutdownTimeout = d
+	}
+	if v, ok := lookupEnv("METRICS_ENABLED"); ok {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: invalid %sMETRICS_ENABLED %q: %w", EnvPrefix, v, err)
+		}
+		cfg.MetricsEnabled = b
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// Validate checks that the configuration is internally consistent and
+// usable, independent of where its values came from.
+func (c Config) Validate() error {
+	if strings.TrimSpace(c.HTTPAddr) == "" {
+		return fmt.Errorf("config: HTTP_ADDR must not be empty")
+	}
+	if strings.TrimSpace(c.DataDir) == "" {
+		return fmt.Errorf("config: DATA_DIR must not be empty")
+	}
+	switch strings.ToLower(c.LogLevel) {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("config: LOG_LEVEL must be one of debug|info|warn|error, got %q", c.LogLevel)
+	}
+	switch strings.ToLower(c.LogFormat) {
+	case "json", "text":
+	default:
+		return fmt.Errorf("config: LOG_FORMAT must be one of json|text, got %q", c.LogFormat)
+	}
+	if c.ShutdownTimeout <= 0 {
+		return fmt.Errorf("config: SHUTDOWN_TIMEOUT must be positive, got %s", c.ShutdownTimeout)
+	}
+	return nil
+}
+
+func lookupEnv(key string) (string, bool) {
+	v, ok := os.LookupEnv(EnvPrefix + key)
+	if !ok || v == "" {
+		return "", false
+	}
+	return v, true
+}

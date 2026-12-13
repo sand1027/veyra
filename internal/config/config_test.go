@@ -1,0 +1,121 @@
+package config
+
+import (
+	"testing"
+	"time"
+)
+
+func clearVeyraEnv(t *testing.T) {
+	t.Helper()
+	keys := []string{
+		"ENVIRONMENT", "HTTP_ADDR", "DATA_DIR", "LOG_LEVEL",
+		"LOG_FORMAT", "SHUTDOWN_TIMEOUT", "METRICS_ENABLED",
+	}
+	for _, k := range keys {
+		t.Setenv(EnvPrefix+k, "")
+		// t.Setenv with "" still counts as "set" for os.LookupEnv, but
+		// our lookupEnv treats empty as unset, which is what we want for
+		// test isolation without needing os.Unsetenv + restoration.
+	}
+}
+
+func TestLoad_Defaults(t *testing.T) {
+	clearVeyraEnv(t)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned error with no env vars set: %v", err)
+	}
+	want := Default()
+	if cfg != want {
+		t.Fatalf("Load() = %+v, want default %+v", cfg, want)
+	}
+}
+
+func TestLoad_OverridesFromEnv(t *testing.T) {
+	clearVeyraEnv(t)
+	t.Setenv(EnvPrefix+"HTTP_ADDR", ":9999")
+	t.Setenv(EnvPrefix+"DATA_DIR", "/tmp/veyra-data")
+	t.Setenv(EnvPrefix+"LOG_LEVEL", "debug")
+	t.Setenv(EnvPrefix+"LOG_FORMAT", "json")
+	t.Setenv(EnvPrefix+"SHUTDOWN_TIMEOUT", "30s")
+	t.Setenv(EnvPrefix+"METRICS_ENABLED", "false")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.HTTPAddr != ":9999" {
+		t.Errorf("HTTPAddr = %q, want :9999", cfg.HTTPAddr)
+	}
+	if cfg.DataDir != "/tmp/veyra-data" {
+		t.Errorf("DataDir = %q, want /tmp/veyra-data", cfg.DataDir)
+	}
+	if cfg.LogLevel != "debug" {
+		t.Errorf("LogLevel = %q, want debug", cfg.LogLevel)
+	}
+	if cfg.LogFormat != "json" {
+		t.Errorf("LogFormat = %q, want json", cfg.LogFormat)
+	}
+	if cfg.ShutdownTimeout != 30*time.Second {
+		t.Errorf("ShutdownTimeout = %s, want 30s", cfg.ShutdownTimeout)
+	}
+	if cfg.MetricsEnabled {
+		t.Errorf("MetricsEnabled = true, want false")
+	}
+}
+
+func TestLoad_ProductionDefaultsToJSONLogging(t *testing.T) {
+	clearVeyraEnv(t)
+	t.Setenv(EnvPrefix+"ENVIRONMENT", "production")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() returned error: %v", err)
+	}
+	if cfg.LogFormat != "json" {
+		t.Errorf("LogFormat = %q, want json for production environment", cfg.LogFormat)
+	}
+}
+
+func TestLoad_InvalidDurationRejected(t *testing.T) {
+	clearVeyraEnv(t)
+	t.Setenv(EnvPrefix+"SHUTDOWN_TIMEOUT", "not-a-duration")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() succeeded with an invalid SHUTDOWN_TIMEOUT, want error")
+	}
+}
+
+func TestLoad_InvalidBoolRejected(t *testing.T) {
+	clearVeyraEnv(t)
+	t.Setenv(EnvPrefix+"METRICS_ENABLED", "not-a-bool")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() succeeded with an invalid METRICS_ENABLED, want error")
+	}
+}
+
+func TestValidate_RejectsEmptyHTTPAddr(t *testing.T) {
+	cfg := Default()
+	cfg.HTTPAddr = "  "
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() succeeded with blank HTTPAddr, want error")
+	}
+}
+
+func TestValidate_RejectsUnknownLogLevel(t *testing.T) {
+	cfg := Default()
+	cfg.LogLevel = "verbose"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() succeeded with unknown LogLevel, want error")
+	}
+}
+
+func TestValidate_RejectsNonPositiveShutdownTimeout(t *testing.T) {
+	cfg := Default()
+	cfg.ShutdownTimeout = 0
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() succeeded with zero ShutdownTimeout, want error")
+	}
+}

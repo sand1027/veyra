@@ -1,0 +1,9 @@
+.git
+.github
+docs
+dashboard/nextjs/node_modules
+dashboard/nextjs/.next
+tests
+benchmarks
+data
+*.log

@@ -1,0 +1,23 @@
+# Go
+/data/
+*.test
+/bin/
+/tmp/
+
+# Node / Next.js
+dashboard/nextjs/node_modules/
+dashboard/nextjs/.next/
+dashboard/nextjs/out/
+dashboard/nextjs/*.tsbuildinfo
+dashboard/nextjs/npm-debug.log*
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Env files that may carry local secrets
+.env
+.env.local
+dashboard/nextjs/.env*.local

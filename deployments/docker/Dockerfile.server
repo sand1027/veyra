@@ -1,0 +1,40 @@
+# Multi-stage build for veyra-server. Produces a small, statically
+# linked image used for local Docker Compose development in this phase.
+# See docs/DEPLOYMENT_AND_SECURITY.md for the production/cloud
+# deployment model, which is explicitly out of scope for this
+# implementation phase.
+
+FROM golang:1.26-bookworm AS build
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY cmd ./cmd
+COPY internal ./internal
+
+ARG VERSION=dev
+ARG COMMIT=unknown
+RUN CGO_ENABLED=0 go build \
+    -ldflags "-X veyra/internal/buildinfo.Version=${VERSION} -X veyra/internal/buildinfo.Commit=${COMMIT}" \
+    -o /out/veyra-server ./cmd/veyra-server
+
+# Pre-create the data directory with the final runtime UID/GID so the
+# distroless image below (which has no shell to run mkdir/chown in)
+# starts with a writable data directory.
+RUN mkdir -p /out/data && chown 65532:65532 /out/data
+
+FROM gcr.io/distroless/static-debian12:nonroot AS run
+WORKDIR /var/lib/veyra
+
+COPY --from=build /out/veyra-server /usr/local/bin/veyra-server
+COPY --from=build --chown=65532:65532 /out/data /var/lib/veyra/data
+
+ENV VEYRA_HTTP_ADDR=:8080
+ENV VEYRA_DATA_DIR=/var/lib/veyra/data
+ENV VEYRA_LOG_FORMAT=json
+
+EXPOSE 8080
+USER 65532:65532
+
+ENTRYPOINT ["/usr/local/bin/veyra-server"]

@@ -1,0 +1,88 @@
+/**
+ * Server-side client for veyra-server's administrative HTTP API
+ * (internal/protocol/admin on the backend). Used only inside Next.js
+ * route handlers (app/api/**\/route.js) and server components — never
+ * imported into a "use client" component, so the backend base URL
+ * (which may differ between the Next.js server's network location and
+ * the browser's) never needs to be exposed to the browser.
+ *
+ * Per docs/FRONTEND_DESIGN.md: every number displayed in the dashboard
+ * must come from a real backend call. This module has no fallback to
+ * fabricated data — a failed call surfaces as an error the caller must
+ * handle, never as a plausible-looking default value.
+ */
+
+const DEFAULT_BASE_URL = "http://127.0.0.1:8080";
+
+export function backendBaseUrl() {
+  return process.env.VEYRA_API_BASE_URL || DEFAULT_BASE_URL;
+}
+
+/**
+ * ApiError carries the HTTP status and parsed backend error body (if
+ * any), so callers can distinguish e.g. a connectivity failure from a
+ * structured 4xx error response.
+ */
+export class ApiError extends Error {
+  constructor(message, { status, body } = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
+/**
+ * fetchBackend calls `${backendBaseUrl()}${path}` with a bounded timeout
+ * and no-store caching (operational/status data must never be served
+ * stale from Next.js's fetch cache). Throws ApiError on any non-2xx
+ * response or network/timeout failure.
+ */
+export async function fetchBackend(path, { timeoutMs = 3000, ...init } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${backendBaseUrl()}${path}`, {
+      ...init,
+      signal: controller.signal,
+      cache: "no-store",
+    });
+
+    const contentType = res.headers.get("content-type") || "";
+    const body = contentType.includes("application/json")
+      ? await res.json().catch(() => null)
+      : await res.text().catch(() => null);
+
+    if (!res.ok) {
+      throw new ApiError(`backend request to ${path} failed with status ${res.status}`, {
+        status: res.status,
+        body,
+      });
+    }
+
+    return body;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err.name === "AbortError") {
+      throw new ApiError(`backend request to ${path} timed out after ${timeoutMs}ms`, {
+        status: 0,
+      });
+    }
+    throw new ApiError(`backend request to ${path} failed: ${err.message}`, { status: 0 });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function getHealth() {
+  return fetchBackend("/healthz");
+}
+
+export async function getReadiness() {
+  return fetchBackend("/readyz");
+}
+
+export async function getVersion() {
+  return fetchBackend("/version");
+}

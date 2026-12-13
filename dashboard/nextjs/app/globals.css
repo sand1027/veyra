@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Dark-mode-first color tokens, per docs/FRONTEND_DESIGN.md §1. The
+ * dashboard defaults to dark mode (class "dark" on <html>, set in
+ * app/layout.jsx) to match the "infrastructure console" design
+ * direction rather than a generic light admin template.
+ */
+@layer base {
+  :root.dark {
+    --background: 222 20% 8%;
+    --foreground: 210 20% 94%;
+    --card: 222 18% 11%;
+    --card-foreground: 210 20% 94%;
+    --muted: 222 14% 16%;
+    --muted-foreground: 215 12% 65%;
+    --border: 222 14% 18%;
+    --primary: 190 90% 50%;
+    --primary-foreground: 222 20% 8%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 210 20% 94%;
+    --success: 142 70% 45%;
+    --success-foreground: 222 20% 8%;
+    --radius: 0.5rem;
+  }
+
+  :root:not(.dark) {
+    --background: 0 0% 100%;
+    --foreground: 222 20% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 20% 10%;
+    --muted: 210 20% 96%;
+    --muted-foreground: 215 12% 40%;
+    --border: 214 15% 88%;
+    --primary: 199 89% 42%;
+    --primary-foreground: 0 0% 100%;
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 142 65% 35%;
+    --success-foreground: 0 0% 100%;
+    --radius: 0.5rem;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}
