@@ -1,0 +1,338 @@
+// Veyra data-plane wire protocol, per docs/API_AND_SDK_SPEC.md §1.
+// This is the single source of truth for request/response shapes
+// shared by veyra-server and sdk/go — generated Go code lives in
+// internal/protocol/veyrapb, never hand-duplicated.
+syntax = "proto3";
+
+package veyra.v1;
+
+option go_package = "veyra/internal/protocol/veyrapb";
+
+// ---------------------------------------------------------------
+// Document value model (mirrors internal/engine/document.Value
+// losslessly: int64 and float64 stay distinct, unlike
+// google.protobuf.Struct which collapses all numbers to double, and
+// object field order is preserved via `repeated`, not a map, since
+// engine/document.Object's field order is part of a document's
+// identity).
+// ---------------------------------------------------------------
+
+message DocumentValue {
+  oneof kind {
+    bool null_value = 1;      // value ignored; presence means "null"
+    bool bool_value = 2;
+    int64 int64_value = 3;
+    double double_value = 4;
+    string string_value = 5;
+    DocumentArray array_value = 6;
+    DocumentObject object_value = 7;
+  }
+}
+
+message DocumentArray {
+  repeated DocumentValue items = 1;
+}
+
+message DocumentField {
+  string key = 1;
+  DocumentValue value = 2;
+}
+
+message DocumentObject {
+  repeated DocumentField fields = 1;
+}
+
+// ---------------------------------------------------------------
+// Query specification (mirrors internal/engine/query.Query)
+// ---------------------------------------------------------------
+
+message SortKeySpec {
+  string field = 1;
+  bool descending = 2;
+}
+
+message ProjectionSpec {
+  bool include = 1;
+  repeated string fields = 2;
+}
+
+message QuerySpec {
+  DocumentObject filter = 1;
+  repeated SortKeySpec sort = 2;
+  ProjectionSpec projection = 3;
+  optional int32 limit = 4;
+  optional int32 skip = 5;
+  string resume_after_id = 6;
+}
+
+// ---------------------------------------------------------------
+// Handshake / Authentication
+// ---------------------------------------------------------------
+
+message HandshakeRequest {
+  uint32 client_protocol_version = 1;
+  string client_info = 2;
+}
+
+message HandshakeResponse {
+  uint32 server_protocol_version = 1;
+  string server_version = 2;
+}
+
+message AuthenticateRequest {
+  string username = 1;
+  string password = 2;
+}
+
+message AuthenticateResponse {
+  string session_token = 1;
+  string role = 2;
+}
+
+// ---------------------------------------------------------------
+// Collection management
+// ---------------------------------------------------------------
+
+message CreateCollectionRequest {
+  string database = 1;
+  string collection = 2;
+}
+message CreateCollectionResponse {}
+
+message DropCollectionRequest {
+  string database = 1;
+  string collection = 2;
+}
+message DropCollectionResponse {}
+
+message ListCollectionsRequest {
+  string database = 1;
+}
+message ListCollectionsResponse {
+  repeated string collections = 1;
+}
+
+// ---------------------------------------------------------------
+// CRUD
+// ---------------------------------------------------------------
+
+message InsertOneRequest {
+  string database = 1;
+  string collection = 2;
+  DocumentObject document = 3;
+}
+message InsertOneResponse {
+  string inserted_id = 1;
+}
+
+message InsertManyRequest {
+  string database = 1;
+  string collection = 2;
+  repeated DocumentObject documents = 3;
+  bool ordered = 4;
+}
+message InsertManyResponse {
+  repeated string inserted_ids = 1;
+  map<int32, string> errors = 2; // input index -> error message
+}
+
+message FindRequest {
+  string database = 1;
+  string collection = 2;
+  QuerySpec query = 3;
+}
+
+message UpdateRequest {
+  string database = 1;
+  string collection = 2;
+  DocumentObject filter = 3;
+  DocumentObject set = 4;
+  repeated string unset = 5;
+  bool many = 6;
+}
+message UpdateResponse {
+  int32 matched_count = 1;
+  int32 modified_count = 2;
+}
+
+message DeleteRequest {
+  string database = 1;
+  string collection = 2;
+  DocumentObject filter = 3;
+  bool many = 4;
+}
+message DeleteResponse {
+  int32 deleted_count = 1;
+}
+
+message ReplaceOneRequest {
+  string database = 1;
+  string collection = 2;
+  DocumentObject filter = 3;
+  DocumentObject replacement = 4;
+}
+message ReplaceOneResponse {
+  int32 matched_count = 1;
+  int32 replaced_count = 2;
+}
+
+// ---------------------------------------------------------------
+// Aggregation / Explain
+// ---------------------------------------------------------------
+
+message AggregateRequest {
+  string database = 1;
+  string collection = 2;
+  repeated DocumentObject pipeline = 3; // each stage is a single-key document
+}
+
+message ExplainRequest {
+  string database = 1;
+  string collection = 2;
+  QuerySpec query = 3;
+  bool analyze = 4;
+}
+message ExplainResponse {
+  string access_path = 1;
+  string filter_description = 2;
+  int32 documents_examined = 3; // only meaningful if analyze was requested
+  int32 documents_returned = 4;
+  int64 duration_micros = 5;
+}
+
+// ---------------------------------------------------------------
+// Index management
+// ---------------------------------------------------------------
+
+message CreateIndexRequest {
+  string database = 1;
+  string collection = 2;
+  string name = 3;
+  repeated string fields = 4;
+  bool unique = 5;
+}
+message CreateIndexResponse {}
+
+message DropIndexRequest {
+  string database = 1;
+  string collection = 2;
+  string name = 3;
+}
+message DropIndexResponse {}
+
+message IndexInfo {
+  string name = 1;
+  repeated string fields = 2;
+  bool unique = 3;
+  string status = 4;
+  int32 entry_count = 5;
+}
+
+message ListIndexesRequest {
+  string database = 1;
+  string collection = 2;
+}
+message ListIndexesResponse {
+  repeated IndexInfo indexes = 1;
+}
+
+// ---------------------------------------------------------------
+// Transactions — raw key/value level, scoped to one document per
+// operation via its _id (see docs/IMPLEMENTATION_CHECKLIST.md's
+// Milestone 9 notes on why this is the supported subset: full
+// filter-matched multi-document transactional writes are not wired
+// up to internal/engine/transaction in this phase).
+// ---------------------------------------------------------------
+
+message BeginTransactionRequest {
+  string database = 1;
+}
+message BeginTransactionResponse {
+  string txn_id = 1;
+}
+
+message CommitTransactionRequest {
+  string txn_id = 1;
+}
+message CommitTransactionResponse {}
+
+message AbortTransactionRequest {
+  string txn_id = 1;
+}
+message AbortTransactionResponse {}
+
+message TxnInsertOneRequest {
+  string txn_id = 1;
+  string collection = 2;
+  DocumentObject document = 3;
+}
+message TxnInsertOneResponse {
+  string inserted_id = 1;
+}
+
+message TxnFindByIDRequest {
+  string txn_id = 1;
+  string collection = 2;
+  string id = 3;
+}
+message TxnFindByIDResponse {
+  DocumentObject document = 1;
+  bool found = 2;
+}
+
+message TxnUpdateByIDRequest {
+  string txn_id = 1;
+  string collection = 2;
+  string id = 3;
+  DocumentObject set = 4;
+  repeated string unset = 5;
+}
+message TxnUpdateByIDResponse {
+  bool found = 1;
+}
+
+message TxnDeleteByIDRequest {
+  string txn_id = 1;
+  string collection = 2;
+  string id = 3;
+}
+message TxnDeleteByIDResponse {
+  bool found = 1;
+}
+
+// ---------------------------------------------------------------
+// Service
+// ---------------------------------------------------------------
+
+service VeyraData {
+  rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
+  rpc Authenticate(AuthenticateRequest) returns (AuthenticateResponse);
+
+  rpc CreateCollection(CreateCollectionRequest) returns (CreateCollectionResponse);
+  rpc DropCollection(DropCollectionRequest) returns (DropCollectionResponse);
+  rpc ListCollections(ListCollectionsRequest) returns (ListCollectionsResponse);
+
+  rpc InsertOne(InsertOneRequest) returns (InsertOneResponse);
+  rpc InsertMany(InsertManyRequest) returns (InsertManyResponse);
+  rpc Find(FindRequest) returns (stream DocumentObject);
+  rpc UpdateOne(UpdateRequest) returns (UpdateResponse);
+  rpc UpdateMany(UpdateRequest) returns (UpdateResponse);
+  rpc DeleteOne(DeleteRequest) returns (DeleteResponse);
+  rpc DeleteMany(DeleteRequest) returns (DeleteResponse);
+  rpc ReplaceOne(ReplaceOneRequest) returns (ReplaceOneResponse);
+
+  rpc Aggregate(AggregateRequest) returns (stream DocumentObject);
+  rpc Explain(ExplainRequest) returns (ExplainResponse);
+
+  rpc CreateIndex(CreateIndexRequest) returns (CreateIndexResponse);
+  rpc DropIndex(DropIndexRequest) returns (DropIndexResponse);
+  rpc ListIndexes(ListIndexesRequest) returns (ListIndexesResponse);
+
+  rpc BeginTransaction(BeginTransactionRequest) returns (BeginTransactionResponse);
+  rpc CommitTransaction(CommitTransactionRequest) returns (CommitTransactionResponse);
+  rpc AbortTransaction(AbortTransactionRequest) returns (AbortTransactionResponse);
+  rpc TxnInsertOne(TxnInsertOneRequest) returns (TxnInsertOneResponse);
+  rpc TxnFindByID(TxnFindByIDRequest) returns (TxnFindByIDResponse);
+  rpc TxnUpdateByID(TxnUpdateByIDRequest) returns (TxnUpdateByIDResponse);
+  rpc TxnDeleteByID(TxnDeleteByIDRequest) returns (TxnDeleteByIDResponse);
+}
