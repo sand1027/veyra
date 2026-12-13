@@ -283,6 +283,34 @@ type ReplicationStatusResponse struct {
 	Replicas []ReplicaInfo `json:"replicas"`
 }
 
+// UserInfo describes one registered data-plane user, for
+// UserListResponse — the JSON-facing twin of auth.UserInfo (password
+// hash/salt never cross this boundary).
+type UserInfo struct {
+	Username string `json:"username"`
+	Role     string `json:"role"`
+}
+
+// UserListResponse is returned by
+// GET /admin/v1/databases/{db}/users.
+type UserListResponse struct {
+	Users []UserInfo `json:"users"`
+}
+
+// CreateUserRequest is the body of
+// POST /admin/v1/databases/{db}/users.
+type CreateUserRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+	Role     string `json:"role"`
+}
+
+// RotateUserPasswordRequest is the body of
+// PATCH /admin/v1/databases/{db}/users/{username}.
+type RotateUserPasswordRequest struct {
+	Password string `json:"password"`
+}
+
 // LoginRequest is the body of POST /admin/v1/login — the HTTP-facing
 // twin of the gRPC data plane's Authenticate RPC (veyra.proto's
 // AuthenticateRequest), added so a browser-based client (the

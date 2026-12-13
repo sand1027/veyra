@@ -10,9 +10,9 @@ import LogoutButton from "@/components/LogoutButton";
  * each is enabled as the milestone that implements its backend lands
  * (Collections/Query Explorer/Indexes with Milestones 4-6, Change
  * Streams with Milestone 10, Replication's topology/health view with
- * Milestone 11, and Performance's storage/connection metrics with
- * Milestone 9; Security and Settings remain "Coming soon" pending
- * Milestone 13 wiring.
+ * Milestone 11, Performance's storage/connection metrics with
+ * Milestone 9, and Security's user/role management with Milestone 13;
+ * Settings remains "Coming soon" pending its own Milestone 13 wiring.
  */
 const NAV_SECTIONS = [
   { href: "/", label: "Overview", enabled: true },
@@ -23,7 +23,7 @@ const NAV_SECTIONS = [
   { href: "/changestreams", label: "Change Streams", enabled: true },
   { href: "/replication", label: "Replication", enabled: true },
   { href: "/performance", label: "Performance", enabled: true },
-  { href: "/security", label: "Security", enabled: false },
+  { href: "/security", label: "Security", enabled: true },
   { href: "/settings", label: "Settings", enabled: false },
 ];
 

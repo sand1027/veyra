@@ -226,12 +226,14 @@ func errorClassOf(err error) errClass {
 	switch {
 	case errors.Is(err, collection.ErrCollectionNotFound),
 		errors.Is(err, collection.ErrInvalidCollectionName),
-		errors.Is(err, indexing.ErrIndexNotFound):
+		errors.Is(err, indexing.ErrIndexNotFound),
+		errors.Is(err, auth.ErrUserNotFound):
 		return errClassNotFound
 	case errors.Is(err, collection.ErrCollectionAlreadyExists),
 		errors.Is(err, collection.ErrDuplicateKey),
 		errors.Is(err, indexing.ErrIndexAlreadyExists),
-		errors.Is(err, indexing.ErrUniqueViolation):
+		errors.Is(err, indexing.ErrUniqueViolation),
+		errors.Is(err, auth.ErrUserAlreadyExists):
 		return errClassAlreadyExists
 	case errors.Is(err, indexing.ErrInvalidIndexDef):
 		return errClassInvalidArgument

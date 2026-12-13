@@ -87,6 +87,10 @@ func registerAdminRoutes(mux *http.ServeMux, reg *metrics.Registry, deps adminDe
 	// because an index name is only unique within its own collection.
 	route("POST /admin/v1/databases/{db}/collections/{name}/indexes", true, handleAdminCreateIndex(deps))
 	route("DELETE /admin/v1/databases/{db}/collections/{name}/indexes/{index}", true, handleAdminDropIndex(deps))
+	route("GET /admin/v1/databases/{db}/users", true, handleAdminListUsers(deps))
+	route("POST /admin/v1/databases/{db}/users", true, handleAdminCreateUser(deps))
+	route("DELETE /admin/v1/databases/{db}/users/{username}", true, handleAdminDeleteUser(deps))
+	route("PATCH /admin/v1/databases/{db}/users/{username}", true, handleAdminRotateUserPassword(deps))
 }
 
 // authenticateSession extracts and validates a "Bearer <token>"

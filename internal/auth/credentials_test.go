@@ -129,6 +129,52 @@ func TestDeleteUser(t *testing.T) {
 	}
 }
 
+func TestListUsers_ReturnsEveryUserWithRoleButNotCredentials(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	CreateUser(ctx, store, "alice", "pass1234", "ReadWrite")
+	CreateUser(ctx, store, "bob", "pass5678", "ReadOnly")
+	// Non-credential data in the same storage must not be mistaken for
+	// a user (ListUsers scans the whole keyspace and filters by the
+	// credential namespace's key prefix).
+	if err := store.Put(ctx, []byte("some-unrelated-document-key"), []byte(`{"not":"a user"}`)); err != nil {
+		t.Fatalf("Put() error: %v", err)
+	}
+
+	users, err := ListUsers(ctx, store)
+	if err != nil {
+		t.Fatalf("ListUsers() error: %v", err)
+	}
+	if len(users) != 2 {
+		t.Fatalf("len(users) = %d, want 2 (got %+v)", len(users), users)
+	}
+	byName := map[string]string{}
+	for _, u := range users {
+		byName[u.Username] = u.Role
+	}
+	if byName["alice"] != "ReadWrite" || byName["bob"] != "ReadOnly" {
+		t.Errorf("ListUsers() = %+v, want alice=ReadWrite bob=ReadOnly", users)
+	}
+}
+
+func TestListUsers_ExcludesDeletedUsers(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+	CreateUser(ctx, store, "alice", "pass1234", "ReadWrite")
+	CreateUser(ctx, store, "bob", "pass5678", "ReadOnly")
+	if err := DeleteUser(ctx, store, "bob"); err != nil {
+		t.Fatalf("DeleteUser() error: %v", err)
+	}
+
+	users, err := ListUsers(ctx, store)
+	if err != nil {
+		t.Fatalf("ListUsers() error: %v", err)
+	}
+	if len(users) != 1 || users[0].Username != "alice" {
+		t.Errorf("ListUsers() = %+v, want only alice", users)
+	}
+}
+
 func TestCredentials_SurviveRestart(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

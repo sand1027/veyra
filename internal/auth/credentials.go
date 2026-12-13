@@ -50,10 +50,54 @@ type storedCredential struct {
 	Role string `json:"role"`
 }
 
-func credentialKey(username string) []byte {
+func credentialKeyPrefix() []byte {
 	prefix := binary.AppendUvarint(nil, uint64(len(credentialNamespace)))
-	prefix = append(prefix, credentialNamespace...)
-	return append(prefix, username...)
+	return append(prefix, credentialNamespace...)
+}
+
+func credentialKey(username string) []byte {
+	return append(credentialKeyPrefix(), username...)
+}
+
+// UserInfo describes one registered user, for ListUsers — just enough
+// to render a Users table (admin_http_users.go's dashboard-facing
+// handler); it deliberately excludes the password hash/salt, which
+// never leaves this package.
+type UserInfo struct {
+	Username string
+	Role     string
+}
+
+// ListUsers returns every user registered against store, ordered by
+// username (the storage engine's Scanner already yields keys in
+// ascending order, so no separate sort is needed). It scans the whole
+// keyspace and filters by the credential namespace's key prefix, the
+// same approach collection/index listing uses elsewhere in the
+// engine — this package has no secondary index of its own to avoid
+// building one for a lookup that is never on a hot path (login is
+// a point Get, not a scan).
+func ListUsers(ctx context.Context, store *storage.Storage) ([]UserInfo, error) {
+	scanner, err := store.NewScanner(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("auth: listing users: %w", err)
+	}
+	prefix := credentialKeyPrefix()
+	var users []UserInfo
+	for scanner.Next() {
+		entry := scanner.Entry()
+		if len(entry.Key) < len(prefix) || string(entry.Key[:len(prefix)]) != string(prefix) {
+			continue
+		}
+		var cred storedCredential
+		if err := json.Unmarshal(entry.Value, &cred); err != nil {
+			return nil, fmt.Errorf("auth: decoding stored credential: %w", err)
+		}
+		users = append(users, UserInfo{Username: string(entry.Key[len(prefix):]), Role: cred.Role})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("auth: listing users: %w", err)
+	}
+	return users, nil
 }
 
 func hashPassword(password string, salt []byte) []byte {
