@@ -14,7 +14,7 @@ import LogoutButton from "@/components/LogoutButton";
  */
 const NAV_SECTIONS = [
   { href: "/", label: "Overview", enabled: true },
-  { href: "/collections", label: "Collections", enabled: false },
+  { href: "/collections", label: "Collections", enabled: true },
   { href: "/query", label: "Query Explorer", enabled: false },
   { href: "/indexes", label: "Indexes", enabled: false },
   { href: "/aggregation", label: "Aggregation", enabled: false },

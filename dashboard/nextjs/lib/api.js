@@ -132,3 +132,29 @@ export async function fetchBackendAuthed(session, path, { headers, ...init } = {
     headers: { ...headers, Authorization: `Bearer ${session.token}` },
   });
 }
+
+/**
+ * backendRequest is fetchBackend's "never throw, always return the
+ * real status" twin — used by lib/adminProxy.js, which must forward
+ * the backend's exact status code (201 Created, 204 No Content, 404,
+ * 409, ...) back to the browser rather than collapsing every
+ * response into either "the parsed body" or "a thrown ApiError" the
+ * way every other caller in this module wants.
+ */
+export async function backendRequest(path, { timeoutMs = 5000, ...init } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${backendBaseUrl()}${path}`, { ...init, signal: controller.signal, cache: "no-store" });
+    const contentType = res.headers.get("content-type") || "";
+    const body = contentType.includes("application/json")
+      ? await res.json().catch(() => null)
+      : await res.text().catch(() => null);
+    return { status: res.status, body };
+  } catch (err) {
+    const message = err.name === "AbortError" ? `request to ${path} timed out after ${timeoutMs}ms` : String(err?.message || err);
+    return { status: 0, body: { error: { code: "unavailable", message } } };
+  } finally {
+    clearTimeout(timer);
+  }
+}

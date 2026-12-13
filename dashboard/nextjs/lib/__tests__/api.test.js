@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, fetchBackend, fetchBackendAuthed, login, logout } from "@/lib/api";
+import { ApiError, backendRequest, fetchBackend, fetchBackendAuthed, login, logout } from "@/lib/api";
 
 describe("fetchBackend", () => {
   afterEach(() => {
@@ -144,5 +144,55 @@ describe("fetchBackendAuthed", () => {
       headers: { "Content-Type": "application/json" },
       body: "{}",
     });
+  });
+});
+
+describe("backendRequest", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("returns the real status and parsed body on success, never throwing", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 201,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({ insertedId: "abc" }),
+    });
+
+    const result = await backendRequest("/admin/v1/databases/app/collections/users/documents", { method: "POST" });
+    expect(result).toEqual({ status: 201, body: { insertedId: "abc" } });
+  });
+
+  it("returns the real status and body on a non-2xx response, never throwing", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: async () => ({ error: { code: "already_exists", message: "duplicate" } }),
+    });
+
+    const result = await backendRequest("/admin/v1/databases/app/collections", { method: "POST" });
+    expect(result).toEqual({ status: 409, body: { error: { code: "already_exists", message: "duplicate" } } });
+  });
+
+  it("returns status 0 with a descriptive error body on a network failure", async () => {
+    global.fetch = vi.fn().mockRejectedValue(new Error("ECONNREFUSED"));
+
+    const result = await backendRequest("/admin/v1/databases");
+    expect(result.status).toBe(0);
+    expect(result.body.error.message).toMatch(/ECONNREFUSED/);
+  });
+
+  it("handles a 204 No Content response with no body", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 204,
+      headers: new Headers(),
+      text: async () => "",
+    });
+
+    const result = await backendRequest("/admin/v1/databases/app/collections/users", { method: "DELETE" });
+    expect(result).toEqual({ status: 204, body: "" });
   });
 });
