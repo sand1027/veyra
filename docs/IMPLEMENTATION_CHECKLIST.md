@@ -967,15 +967,101 @@ supplied* LSN rather than always generating its own.
     adding a wall-clock estimate without a real HLC would be a fragile
     guess dressed up as a number.
 
-## Milestone 12 — Local-First Synchronization ☐ Not started
+## Milestone 12 — Local-First Synchronization ✅ Complete
 
-- [ ] Local persistence/offline writes/change tracking/sync queue,
-      version vectors, deterministic conflict resolution (documented),
-      idempotent sync, sync status.
-- [ ] Explicit distinction maintained between replication (Milestone 11)
-      and multi-writer sync (this milestone).
-- [ ] Tests: concurrent offline edits + reconnection, determinism across
-      randomized sync ordering.
+- [x] **Local persistence/offline writes/change tracking**: free by
+      construction — a "local" node in this design is just an
+      ordinary `engine/collection.Collections` over an ordinary
+      `engine/storage.Storage`; offline writes are simply writes made
+      while nothing happens to be syncing, already fully durable and
+      already producing Milestone 10 change events with no code
+      change needed. `docs/CDC_AND_REPLICATION.md` §10.1's point that
+      sync should be "built on top of CDC as its transport" is true
+      literally, not just in spirit: `internal/engine/sync.Tracker`
+      only ever reads the existing change log (`cdc.Scan`), and never
+      requires touching `engine/collection`'s CRUD internals at all
+      (unlike Milestone 10 itself, which did).
+- [x] **Version vectors** (`internal/engine/sync.VersionVector`):
+      `map[string]uint64`, `Compare` (`Equal`/`ADominates`/
+      `BDominates`/`Concurrent`), `Merge` (element-wise max), per
+      `docs/CDC_AND_REPLICATION.md` §10.2. `Tracker.ObserveLocal`
+      derives each document's vector incrementally from that node's
+      own local change log — a genuinely new local write increments
+      that node's own counter — resumable via its own durably
+      persisted cursor (survives a restart, verified directly).
+- [x] **Deterministic conflict resolution** (`internal/engine/sync.
+      ConflictResolver`/`LWWResolver`): a pluggable interface per
+      §10.3, with the documented default — last-writer-wins on
+      `(Timestamp, NodeID)`, explicitly not a CRDT merge and not
+      guaranteed to preserve both concurrent edits, stated as plainly
+      as the design doc states it. `Timestamp` is plain wall-clock
+      time (the same "no real HLC yet" limitation as Milestones 8/10;
+      only matters for cross-node ordering, which this resolver's
+      tiebreak rule is explicitly built to not need to get perfectly
+      right under clock skew — it only needs to be deterministic).
+- [x] **Idempotent sync and sync status** (`internal/engine/sync.
+      Peer`/`SyncOnce`/`Status`): `SyncOnce(ctx, a, b)` pulls each
+      side's new local changes (since the other's own durably
+      persisted `PeerState` checkpoint) and applies them to the other,
+      resolving same-document conflicts via the destination's
+      resolver; calling it again with nothing new applies nothing
+      (every checkpoint it advances is durable). `Peer.Status` reports
+      `LastSyncAt` and `PendingLocalChanges` (§10.4) purely from this
+      node's own local state, no round-trip to the peer required.
+- [x] **Explicit distinction from replication** maintained in code,
+      not just prose: `internal/engine/sync`'s own package doc comment
+      states it directly, `SyncOnce` never touches `wal.Record`/
+      `storage.WriteTxnFunc`/`ApplyReplicatedRecord` at all — it only
+      ever calls ordinary `Collections.InsertOne`/`UpdateOne`/
+      `DeleteOne`, ordinary multi-writer CRUD, ordinary conflicts
+      possible — ordinary single-writer-converges-exactly physical
+      WAL streaming from Milestone 11.
+- **Tests** (26 cases): version-vector comparison/merge exhaustively;
+  `LWWResolver`'s tie-break and orientation-independence; `Tracker`'s
+  increment-per-write, idempotence, and restart-survival; `SyncOnce`
+  propagating inserts/updates/deletes both ways, being idempotent, a
+  causal (non-conflicting) update applying cleanly, concurrent edits
+  to the *same* document being detected and resolved by LWW with the
+  later write winning on both sides regardless of which side initiated
+  sync, and — the checklist's own required case — the same fixed
+  concurrent-edit scenario converging to the identical final value
+  across 6 runs with randomized pairwise sync ordering and round
+  counts; `Peer.Status` reflecting pending/synced state correctly.
+  All green under `go test -race`, re-run fresh 8x for `sync` alone and
+  3 fresh full-repo runs.
+- **Real bug found and fixed:** `syncDirection`'s first version applied
+  *every* pulled event for a document in a batch, one at a time,
+  comparing each against the sender's CURRENT (latest) tracked
+  vector/timestamp — not "as of that specific historical event." A
+  stale intermediate event could therefore be compared using a
+  timestamp/vector that belonged to a *later* edit, letting it win a
+  conflict it shouldn't have and then making the actually-latest event
+  in the same batch look like a no-op ("already equal, nothing new"),
+  silently freezing the destination on stale content. Caught by the
+  randomized-sync-ordering determinism test itself failing on the
+  first real run. Fixed by collapsing a pulled batch to the single
+  latest event per document before applying anything — the sender's
+  current vector/timestamp is only ever meaningful against its current
+  (i.e. latest) content.
+- **Known limitations:**
+  - `SyncOnce` assumes no *other* writer concurrently mutates the
+    destination's `Collections` for the same documents while a sync
+    pass is applying remote changes to it — stated directly in
+    `SyncOnce`'s doc comment, not hidden. A real deployment would
+    serialize sync passes against local write bursts (or shard sync
+    per-document); this milestone's tests exercise concurrent *offline*
+    edits (before reconnection), which is the scenario the checklist
+    actually calls for, not a live writer racing an in-progress sync.
+  - No wire protocol for sync exists yet (no gRPC service analogous to
+    Milestone 11's `VeyraReplication`) — `SyncOnce`/`Peer` are
+    transport-agnostic by construction (they only read/write local
+    storage directly), matching Milestone 10's and 11's own precedent
+    of leaving the wire-level piece for whenever a concrete consumer
+    (mobile SDK, dashboard) needs it, which this milestone's checklist
+    bullets don't themselves require.
+  - Only whole-document LWW is implemented, not field-level merging —
+    `docs/CDC_AND_REPLICATION.md` §10.3 lists CRDT-based field-level
+    resolution as explicit future work, not MVP scope.
 
 ## Milestone 13 — Administrative API ☐ Not started
 
