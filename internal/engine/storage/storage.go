@@ -250,6 +250,55 @@ func (s *Storage) write(ctx context.Context, recType wal.RecordType, key, value 
 	return nil
 }
 
+// WriteTxn durably commits every op in ops as a single atomic
+// transaction (via wal.WAL.AppendTxn) and applies them all to the
+// active memtable under the SAME commit sequence number, which this
+// method returns. Either every op becomes visible or none do: if
+// AppendTxn fails, nothing has been applied to the memtable yet (the
+// WAL append happens first), and if the WAL append succeeds, the
+// in-memory apply loop below cannot itself fail (Memtable.Put/Delete
+// have no error return) — so there is no window where some but not
+// all ops are visible in memory. This is what
+// docs/TRANSACTIONS_AND_CONCURRENCY.md §3.6 calls the commit
+// protocol's single atomicity point.
+func (s *Storage) WriteTxn(ctx context.Context, ops []wal.TxnOp) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(ops) == 0 {
+		return 0, fmt.Errorf("storage: WriteTxn requires at least one operation")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for !s.closed && s.immutable != nil && s.mem.ApproximateSize() >= s.memThresh {
+		s.cond.Wait()
+	}
+	if s.closed {
+		return 0, fmt.Errorf("storage: write on closed storage")
+	}
+
+	commitSeq, err := s.w.AppendTxn(ctx, ops)
+	if err != nil {
+		return 0, fmt.Errorf("storage: WAL AppendTxn: %w", err)
+	}
+
+	for _, op := range ops {
+		switch op.Type {
+		case wal.RecordPut:
+			s.mem.Put(op.Key, op.Value, commitSeq)
+		case wal.RecordDelete:
+			s.mem.Delete(op.Key, commitSeq)
+		}
+	}
+
+	if s.immutable == nil && s.mem.ApproximateSize() >= s.memThresh {
+		s.triggerFlushLocked()
+	}
+	return commitSeq, nil
+}
+
 // Entry mirrors memtable.Entry for callers outside the engine package.
 type Entry struct {
 	Value     []byte
@@ -260,8 +309,37 @@ type Entry struct {
 // never been written or its newest entry is a tombstone (a deleted key
 // reads back as "not found", not as an error).
 func (s *Storage) Get(ctx context.Context, key []byte) ([]byte, bool, error) {
-	if err := ctx.Err(); err != nil {
+	value, _, tombstone, found, err := s.getLatest(ctx, key)
+	if err != nil || !found {
 		return nil, false, err
+	}
+	return entryResult(value, tombstone)
+}
+
+// GetWithSeq returns the same thing as Get, plus the sequence number
+// (ultimately a WAL LSN, or a transaction's shared commit LSN — see
+// engine/wal's AppendTxn) the returned value was written at. This is
+// what Milestone 8's transaction manager uses for OCC conflict
+// detection at commit time
+// (docs/TRANSACTIONS_AND_CONCURRENCY.md §3.4): "has anyone committed a
+// newer version of this key since my snapshot?" is exactly "is the
+// current seq greater than my snapshot seq?", and this is the only
+// way to ask that question from outside this package.
+func (s *Storage) GetWithSeq(ctx context.Context, key []byte) (value []byte, seq uint64, found bool, err error) {
+	value, seq, tombstone, found, err := s.getLatest(ctx, key)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if !found || tombstone {
+		return nil, seq, false, nil
+	}
+	return value, seq, true, nil
+}
+
+// getLatest is Get/GetWithSeq's shared core.
+func (s *Storage) getLatest(ctx context.Context, key []byte) (value []byte, seq uint64, tombstone bool, found bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, false, false, err
 	}
 
 	s.mu.RLock()
@@ -305,15 +383,15 @@ func (s *Storage) Get(ctx context.Context, key []byte) ([]byte, bool, error) {
 		}
 		entry, found, err := t.reader.Get(key)
 		if err != nil {
-			return nil, false, fmt.Errorf("storage: reading sstable: %w", err)
+			return nil, 0, false, false, fmt.Errorf("storage: reading sstable: %w", err)
 		}
 		consider(entry.Seq, entry.Value, entry.Tombstone, found)
 	}
 
 	if !haveBest {
-		return nil, false, nil
+		return nil, 0, false, false, nil
 	}
-	return entryResult(bestValue, bestTomb)
+	return bestValue, bestSeq, bestTomb, true, nil
 }
 
 func entryResult(value []byte, tombstone bool) ([]byte, bool, error) {
