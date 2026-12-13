@@ -115,6 +115,22 @@ func (r *Reader) MayContainKey(key []byte) bool {
 // returned for actual I/O or corruption failures, never for "not
 // found".
 func (r *Reader) Get(key []byte) (blockEntry, bool, error) {
+	return r.getFiltered(key, func(uint64) bool { return true })
+}
+
+// GetAtOrBelow returns the newest entry for key with sequence number
+// <= maxSeq — the value visible to a reader holding a snapshot at
+// maxSeq. Used by Milestone 8's transaction manager for
+// snapshot-isolated reads that might need a version older than this
+// table's latest, per docs/STORAGE_ENGINE_DESIGN.md §9.3 (the same
+// snapshot-filtering concept memtable.Memtable.GetAtOrBelow already
+// implements, now extended to SSTables since a snapshot read must
+// check every source uniformly).
+func (r *Reader) GetAtOrBelow(key []byte, maxSeq uint64) (blockEntry, bool, error) {
+	return r.getFiltered(key, func(seq uint64) bool { return seq <= maxSeq })
+}
+
+func (r *Reader) getFiltered(key []byte, seqOK func(uint64) bool) (blockEntry, bool, error) {
 	if !r.bloom.mayContain(key) {
 		return blockEntry{}, false, nil
 	}
@@ -134,7 +150,7 @@ func (r *Reader) Get(key []byte) (blockEntry, bool, error) {
 	found := false
 	for it.Next() {
 		e := it.Entry()
-		if string(e.Key) == string(key) {
+		if string(e.Key) == string(key) && seqOK(e.Seq) {
 			if !found || e.Seq > best.Seq {
 				best = e
 				found = true

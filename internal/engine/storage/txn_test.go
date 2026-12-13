@@ -157,6 +157,69 @@ func TestWriteTxn_CrashRecovery_AllOrNothing(t *testing.T) {
 	}
 }
 
+func TestGetAtSnapshot_IsolatesFromLaterWrites(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, t.TempDir(), Options{})
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer s.Close()
+
+	if err := s.Put(ctx, []byte("a"), []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	snapshotSeq := s.CurrentSeq()
+
+	if err := s.Put(ctx, []byte("a"), []byte("v2")); err != nil {
+		t.Fatal(err)
+	}
+
+	val, found, err := s.GetAtSnapshot(ctx, []byte("a"), snapshotSeq)
+	if err != nil || !found {
+		t.Fatalf("GetAtSnapshot() found=%v err=%v", found, err)
+	}
+	if string(val) != "v1" {
+		t.Errorf("GetAtSnapshot() = %q, want v1 (the version visible at the snapshot, not the later v2)", val)
+	}
+
+	// A fresh read with no snapshot bound (i.e. "now") must see the latest.
+	latest, _, _ := s.Get(ctx, []byte("a"))
+	if string(latest) != "v2" {
+		t.Errorf("Get() = %q, want v2", latest)
+	}
+}
+
+func TestGetAtSnapshot_WorksAcrossFlush(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, t.TempDir(), Options{MemtableThreshold: 50})
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer s.Close()
+
+	if err := s.Put(ctx, []byte("a"), []byte("v1-before-flush-padding")); err != nil {
+		t.Fatal(err)
+	}
+	snapshotSeq := s.CurrentSeq()
+
+	// Force enough writes to trigger a flush of "a"'s old version into
+	// an SSTable, then write a newer version.
+	for i := 0; i < 20; i++ {
+		s.Put(ctx, []byte("filler"), []byte("padding-bytes-to-force-a-flush-boundary"))
+	}
+	if err := s.Put(ctx, []byte("a"), []byte("v2-after-flush")); err != nil {
+		t.Fatal(err)
+	}
+
+	val, found, err := s.GetAtSnapshot(ctx, []byte("a"), snapshotSeq)
+	if err != nil || !found {
+		t.Fatalf("GetAtSnapshot() found=%v err=%v", found, err)
+	}
+	if string(val) != "v1-before-flush-padding" {
+		t.Errorf("GetAtSnapshot() = %q, want the pre-flush version (snapshot isolation must survive a flush happening after the snapshot was taken)", val)
+	}
+}
+
 func getSeqOrFail(t *testing.T, s *Storage, ctx context.Context, key string) uint64 {
 	t.Helper()
 	_, seq, found, err := s.GetWithSeq(ctx, []byte(key))

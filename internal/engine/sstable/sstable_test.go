@@ -104,6 +104,39 @@ func TestGet_ReturnsNewestVersion(t *testing.T) {
 	}
 }
 
+func TestGetAtOrBelow_ReturnsVersionVisibleAtSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "0001.sst")
+	writeFixture(t, path, []fixtureEntry{
+		{"a", 10, "v10", false},
+		{"a", 5, "v5", false},
+		{"a", 1, "v1", false},
+	})
+
+	r, err := Open(path, OpenOptions{})
+	if err != nil {
+		t.Fatalf("Open() error: %v", err)
+	}
+	defer r.Close()
+
+	got, found, err := r.GetAtOrBelow([]byte("a"), 7)
+	if err != nil || !found {
+		t.Fatalf("GetAtOrBelow(maxSeq=7) found=%v err=%v", found, err)
+	}
+	if string(got.Value) != "v5" || got.Seq != 5 {
+		t.Errorf("GetAtOrBelow(maxSeq=7) = %+v, want v5/seq=5", got)
+	}
+
+	if _, found, _ := r.GetAtOrBelow([]byte("a"), 0); found {
+		t.Error("GetAtOrBelow(maxSeq=0) should find nothing (no version existed yet)")
+	}
+
+	got, found, err = r.GetAtOrBelow([]byte("a"), 100)
+	if err != nil || !found || string(got.Value) != "v10" {
+		t.Errorf("GetAtOrBelow(maxSeq=100) = %+v, want v10 (the latest)", got)
+	}
+}
+
 func TestWriter_RejectsOutOfOrderEntries(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "0001.sst")

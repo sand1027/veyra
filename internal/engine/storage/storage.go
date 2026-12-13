@@ -336,6 +336,72 @@ func (s *Storage) GetWithSeq(ctx context.Context, key []byte) (value []byte, seq
 	return value, seq, true, nil
 }
 
+// GetAtSnapshot returns the newest value for key with sequence number
+// <= snapshotSeq, or found=false if no such version exists (either
+// the key never existed by then, or its newest version at-or-below
+// the snapshot was a tombstone). This is Milestone 8's
+// snapshot-isolated read: every source (active memtable, immutable
+// memtable, every SSTable) is checked with the same seq bound,
+// exactly mirroring Get's "never infer recency from table position"
+// discipline (see getLatest's doc comment) but filtered to the
+// snapshot instead of "latest overall".
+func (s *Storage) GetAtSnapshot(ctx context.Context, key []byte, snapshotSeq uint64) ([]byte, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var (
+		haveBest  bool
+		bestSeq   uint64
+		bestValue []byte
+		bestTomb  bool
+	)
+	consider := func(seq uint64, value []byte, tomb bool, found bool) {
+		if found && (!haveBest || seq > bestSeq) {
+			haveBest, bestSeq, bestValue, bestTomb = true, seq, value, tomb
+		}
+	}
+
+	if e, ok := s.mem.GetAtOrBelow(key, snapshotSeq); ok {
+		consider(e.Seq, e.Value, e.Tombstone, true)
+	}
+	if s.immutable != nil {
+		if e, ok := s.immutable.GetAtOrBelow(key, snapshotSeq); ok {
+			consider(e.Seq, e.Value, e.Tombstone, true)
+		}
+	}
+	for _, t := range s.tables {
+		if !t.reader.MayContainKey(key) {
+			continue
+		}
+		entry, found, err := t.reader.GetAtOrBelow(key, snapshotSeq)
+		if err != nil {
+			return nil, false, fmt.Errorf("storage: reading sstable: %w", err)
+		}
+		consider(entry.Seq, entry.Value, entry.Tombstone, found)
+	}
+
+	if !haveBest {
+		return nil, false, nil
+	}
+	return entryResult(bestValue, bestTomb)
+}
+
+// CurrentSeq returns the highest sequence number assigned so far —
+// used as a new transaction's snapshot boundary at Begin time
+// (docs/TRANSACTIONS_AND_CONCURRENCY.md §3.3).
+func (s *Storage) CurrentSeq() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.w.NextLSN() == 0 {
+		return 0
+	}
+	return s.w.NextLSN() - 1
+}
+
 // getLatest is Get/GetWithSeq's shared core.
 func (s *Storage) getLatest(ctx context.Context, key []byte) (value []byte, seq uint64, tombstone bool, found bool, err error) {
 	if err := ctx.Err(); err != nil {
