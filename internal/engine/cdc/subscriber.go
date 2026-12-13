@@ -129,6 +129,15 @@ func (b *Broadcaster) Subscribe(collection string) *Subscriber {
 	return s
 }
 
+// SubscriberCount reports how many live subscribers are currently
+// registered — used by Milestone 13's admin API to report change-
+// stream activity.
+func (b *Broadcaster) SubscriberCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.subs)
+}
+
 // Unsubscribe removes s and closes its Events() channel (with a nil
 // Err(), distinguishing a deliberate unsubscribe from ErrSlowConsumer).
 func (b *Broadcaster) Unsubscribe(s *Subscriber) {

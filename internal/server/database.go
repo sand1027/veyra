@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"sync"
 
 	"veyra/internal/engine/collection"
@@ -80,6 +82,28 @@ func (ds *DatabaseSet) Get(ctx context.Context, name string) (*Database, error) 
 	}
 	ds.dbs[name] = db
 	return db, nil
+}
+
+// ListNames returns every database that exists on disk under rootDir
+// — not just the ones already opened this session (Get opens lazily
+// on first use), since Milestone 13's admin API needs to list
+// databases an operator created in a previous process run too.
+func (ds *DatabaseSet) ListNames() ([]string, error) {
+	entries, err := os.ReadDir(ds.rootDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("server: listing databases: %w", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && validDatabaseName.MatchString(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 // Close closes every opened database's storage engine.

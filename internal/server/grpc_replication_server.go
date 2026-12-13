@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	"veyra/internal/auth"
@@ -36,13 +37,68 @@ type GRPCReplicationServer struct {
 	dbs      *DatabaseSet
 	sessions *auth.SessionManager
 	logger   *slog.Logger
+
+	mu         sync.Mutex
+	nextID     uint64
+	activeByID map[uint64]*ReplicaSessionInfo
+}
+
+// ReplicaSessionInfo describes one currently-connected replica, for
+// Milestone 13's admin API (GET /admin/v1/databases/{db}/replication).
+type ReplicaSessionInfo struct {
+	Database    string
+	RemoteAddr  string
+	ConnectedAt time.Time
+	PrimaryLSN  uint64
+	ReplicaLSN  uint64
+	LagLSN      uint64
 }
 
 // NewGRPCReplicationServer creates a GRPCReplicationServer. sessions
 // should be the same *auth.SessionManager backing the GRPCServer
 // registered on the same grpc.Server (GRPCServer.Sessions()).
 func NewGRPCReplicationServer(dbs *DatabaseSet, sessions *auth.SessionManager, logger *slog.Logger) *GRPCReplicationServer {
-	return &GRPCReplicationServer{dbs: dbs, sessions: sessions, logger: logger}
+	return &GRPCReplicationServer{dbs: dbs, sessions: sessions, logger: logger, activeByID: make(map[uint64]*ReplicaSessionInfo)}
+}
+
+// ActiveSessions returns a snapshot of every currently-connected
+// replica (for the database named database, or every database if
+// database is "").
+func (s *GRPCReplicationServer) ActiveSessions(database string) []ReplicaSessionInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []ReplicaSessionInfo
+	for _, info := range s.activeByID {
+		if database == "" || info.Database == database {
+			out = append(out, *info)
+		}
+	}
+	return out
+}
+
+func (s *GRPCReplicationServer) registerSession(database, remoteAddr string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextID++
+	id := s.nextID
+	s.activeByID[id] = &ReplicaSessionInfo{Database: database, RemoteAddr: remoteAddr, ConnectedAt: time.Now()}
+	return id
+}
+
+func (s *GRPCReplicationServer) updateSession(id uint64, health replication.Health) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if info, ok := s.activeByID[id]; ok {
+		info.PrimaryLSN = health.PrimaryLSN
+		info.ReplicaLSN = health.ReplicaLSN
+		info.LagLSN = health.LagLSN
+	}
+}
+
+func (s *GRPCReplicationServer) unregisterSession(id uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.activeByID, id)
 }
 
 // Replicate implements the primary side of one replica connection.
@@ -73,6 +129,13 @@ func (s *GRPCReplicationServer) Replicate(stream veyrapb.VeyraReplication_Replic
 	if err != nil {
 		return status.Errorf(codes.InvalidArgument, "%v", err)
 	}
+
+	remoteAddr := ""
+	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
+		remoteAddr = p.Addr.String()
+	}
+	sessionID := s.registerSession(database, remoteAddr)
+	defer s.unregisterSession(sessionID)
 
 	var mu sync.Mutex // serializes stream.Send across the goroutines below; gRPC streams are not safe for concurrent Send
 	var replicaMu sync.Mutex
@@ -106,6 +169,7 @@ func (s *GRPCReplicationServer) Replicate(stream veyrapb.VeyraReplication_Replic
 				rlsn := replicaLSN
 				replicaMu.Unlock()
 				health := replication.ComputeHealth(db.Store.CurrentSeq(), rlsn)
+				s.updateSession(sessionID, health)
 				mu.Lock()
 				err := stream.Send(&veyrapb.ReplicationMessage{Payload: &veyrapb.ReplicationMessage_Health{
 					Health: &veyrapb.ReplicationHealthMsg{PrimaryLsn: health.PrimaryLSN, ReplicaLsn: health.ReplicaLSN, LagLsn: health.LagLSN},

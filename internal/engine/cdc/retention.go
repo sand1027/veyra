@@ -103,6 +103,13 @@ func PruneOlderThan(ctx context.Context, store *storage.Storage, r Retention, no
 // log (events at or above this seq have not been pruned; events below
 // it may have been). A log that has never been pruned has watermark 0
 // — every seq is still available.
+// Watermark exposes the current retention watermark (the oldest seq
+// still guaranteed present; 0 if nothing has ever been pruned) — used
+// by Milestone 13's admin API to report CDC retention status.
+func Watermark(ctx context.Context, store *storage.Storage) (uint64, error) {
+	return watermark(ctx, store)
+}
+
 func watermark(ctx context.Context, store *storage.Storage) (uint64, error) {
 	raw, found, err := store.Get(ctx, watermarkKey())
 	if err != nil {

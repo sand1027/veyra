@@ -19,11 +19,12 @@ import (
 )
 
 // NewHTTPHandler builds the administrative HTTP handler: /healthz,
-// /readyz, /version, and (if enabled) /metrics. Every route is wrapped
-// with request logging and metrics instrumentation so operational
-// visibility is uniform across the surface, not bolted onto individual
-// handlers.
-func NewHTTPHandler(logger *slog.Logger, reg *metrics.Registry, metricsEnabled bool) http.Handler {
+// /readyz, /version, (if enabled) /metrics, and — Milestone 13 —
+// the authenticated /admin/v1/* administrative API (admin_http.go).
+// Every route is wrapped with request logging and metrics
+// instrumentation so operational visibility is uniform across the
+// surface, not bolted onto individual handlers.
+func NewHTTPHandler(logger *slog.Logger, reg *metrics.Registry, metricsEnabled bool, deps adminDeps) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.Handle("GET /healthz", instrument(reg, "/healthz", http.HandlerFunc(handleHealthz)))
@@ -33,6 +34,8 @@ func NewHTTPHandler(logger *slog.Logger, reg *metrics.Registry, metricsEnabled b
 	if metricsEnabled {
 		mux.Handle("GET /metrics", promhttp.HandlerFor(reg.Gatherer(), promhttp.HandlerOpts{}))
 	}
+
+	registerAdminRoutes(mux, reg, deps)
 
 	return withRequestLogging(logger, mux)
 }

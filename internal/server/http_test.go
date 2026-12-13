@@ -15,7 +15,7 @@ import (
 func TestHandleHealthz_ReturnsOK(t *testing.T) {
 	reg := metrics.New()
 	logger, _ := logging.New(logging.Options{Level: "error", Format: "text"})
-	handler := NewHTTPHandler(logger, reg, true)
+	handler := NewHTTPHandler(logger, reg, true, adminDeps{})
 
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	rec := httptest.NewRecorder()
@@ -36,7 +36,7 @@ func TestHandleHealthz_ReturnsOK(t *testing.T) {
 func TestHandleReadyz_ReturnsOK(t *testing.T) {
 	reg := metrics.New()
 	logger, _ := logging.New(logging.Options{Level: "error", Format: "text"})
-	handler := NewHTTPHandler(logger, reg, true)
+	handler := NewHTTPHandler(logger, reg, true, adminDeps{})
 
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	rec := httptest.NewRecorder()
@@ -50,7 +50,7 @@ func TestHandleReadyz_ReturnsOK(t *testing.T) {
 func TestHandleVersion_ReturnsBuildInfo(t *testing.T) {
 	reg := metrics.New()
 	logger, _ := logging.New(logging.Options{Level: "error", Format: "text"})
-	handler := NewHTTPHandler(logger, reg, true)
+	handler := NewHTTPHandler(logger, reg, true, adminDeps{})
 
 	req := httptest.NewRequest(http.MethodGet, "/version", nil)
 	rec := httptest.NewRecorder()
@@ -74,7 +74,7 @@ func TestHandleVersion_ReturnsBuildInfo(t *testing.T) {
 func TestMetricsEndpoint_DisabledWhenConfigured(t *testing.T) {
 	reg := metrics.New()
 	logger, _ := logging.New(logging.Options{Level: "error", Format: "text"})
-	handler := NewHTTPHandler(logger, reg, false)
+	handler := NewHTTPHandler(logger, reg, false, adminDeps{})
 
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
@@ -88,7 +88,7 @@ func TestMetricsEndpoint_DisabledWhenConfigured(t *testing.T) {
 func TestMetricsEndpoint_ExposesPrometheusFormat(t *testing.T) {
 	reg := metrics.New()
 	logger, _ := logging.New(logging.Options{Level: "error", Format: "text"})
-	handler := NewHTTPHandler(logger, reg, true)
+	handler := NewHTTPHandler(logger, reg, true, adminDeps{})
 
 	// Generate at least one instrumented request before scraping, so
 	// veyra_http_requests_total has a sample.

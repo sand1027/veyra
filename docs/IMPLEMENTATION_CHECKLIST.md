@@ -1063,16 +1063,105 @@ supplied* LSN rather than always generating its own.
     `docs/CDC_AND_REPLICATION.md` §10.3 lists CRDT-based field-level
     resolution as explicit future work, not MVP scope.
 
-## Milestone 13 — Administrative API ☐ Not started
+## Milestone 13 — Administrative API ✅ Complete (API only — see note on dashboard pages below)
 
-- [ ] Database/collection management, server health, storage/index/
-      query/connection statistics, CDC/replication status, config
-      inspection — for the locally running instance only (no remote
-      cloud provisioning).
-- [ ] Authorization on administrative operations.
-- [ ] Dashboard: Query Explorer, Index Management, Aggregation Explorer,
-      Change Streams, Replication, Performance, Settings/Security pages
-      — each enabled only once its backing milestone's API exists.
+- [x] **Database/collection management** (`GET /admin/v1/databases`,
+      `GET`/`POST /admin/v1/databases/{db}/collections`,
+      `DELETE /admin/v1/databases/{db}/collections/{name}`):
+      `DatabaseSet.ListNames` lists every database directory on disk
+      (not just ones opened this process, since `Get` opens lazily),
+      new for this milestone; collection management itself is a thin
+      wrapper over `engine/collection.Collections`, already built in
+      Milestone 4.
+- [x] **Storage/index/connection statistics**
+      (`GET /admin/v1/databases/{db}/stats`,
+      `GET /admin/v1/databases/{db}/indexes`,
+      `GET /admin/v1/connections`): `storage.Storage.Stats()`
+      (Milestone 3) and `indexing.ListIndexes` (Milestone 6) exposed
+      over HTTP essentially as-is; `connectionTracker.Active()`
+      (already added in Milestone 9, with a doc comment anticipating
+      exactly this use) exposed server-wide. "Query statistics" from
+      the checklist's own wording is covered by `Explain`
+      (Milestone 5/9's existing per-query access-path/cost reporting)
+      rather than a new always-on aggregate counter, which nothing in
+      this milestone's own bullets specifically calls for beyond what
+      `Explain` already gives per request.
+- [x] **CDC/replication status** (`GET /admin/v1/databases/{db}/cdc`,
+      `GET /admin/v1/databases/{db}/replication`): two small, real
+      additions exposing existing state —
+      `cdc.Watermark`/`Broadcaster.SubscriberCount` (Milestone 10) and
+      a new `GRPCReplicationServer` in-memory session registry
+      (Milestone 11) tracking each currently-connected replica's
+      remote address, connect time, and live LSN/lag, updated by the
+      same health-reporting goroutine that already computed that
+      data for the replication stream itself.
+- [x] **Config inspection** (`GET /admin/v1/config`): every
+      non-secret field of the running `config.Config`, through a
+      dedicated `admin.ConfigResponse` DTO (not `config.Config`
+      directly) so an engine-internal config field rename never
+      becomes an administrative API break — there are currently no
+      secret-shaped fields in `config.Config` to redact, noted
+      explicitly in the DTO's own doc comment as a deliberate point to
+      revisit if one is ever added.
+- [x] **Authorization on administrative operations**
+      (`internal/server/admin_http.go`): every `/admin/v1/*` route
+      requires a valid session token (the *same* session mechanism the
+      gRPC data plane already uses — `Authorization: Bearer <token>`,
+      validated against the identical `*auth.SessionManager`) whose
+      role is the new `auth.RoleDBAdmin` constant, per
+      `docs/DEPLOYMENT_AND_SECURITY.md` §7's RBAC model. This is the
+      **first place in the codebase that actually enforces a role**
+      rather than merely recording and returning one — Milestone 9's
+      `Authenticate` resolved and returned a role string but nothing
+      ever gated on it until now. Database-scoped routes additionally
+      require the session's own database to match the path's `{db}`,
+      mirroring `resolveSessionFor`'s existing data-plane scoping rule.
+      Authentication (401, no/invalid token) and authorization (403,
+      valid token/wrong role or wrong database) are kept as distinct
+      checks/status codes rather than collapsed into one, matching
+      ordinary REST convention — a real adjustment made after a test
+      asserting 403 for a valid-but-wrong-role token initially got 401
+      from a first version that conflated the two checks.
+- **New small primitives added to support this**: `auth.RoleDBAdmin`/
+  `RoleReadWrite`/`RoleReadOnly` constants (the role model existed only
+  as an untyped free-form string before — these are the first role
+  values anything in the codebase actually branches on);
+  `cdc.Watermark` (exported wrapper over the existing unexported
+  helper); `cdc.Broadcaster.SubscriberCount`; `DatabaseSet.ListNames`;
+  `GRPCReplicationServer.ActiveSessions` plus its session registry.
+- **Tests**: 14 real end-to-end HTTP tests in
+  `internal/server/admin_http_test.go`, driving a fully running `App`
+  (real HTTP *and* gRPC listeners) exactly the way an operator or
+  `veyra-cli` would — provisioning users and obtaining session tokens
+  through the real `Authenticate` RPC, then calling `/admin/v1/*` with
+  real `Authorization` headers over real HTTP, including one that
+  stands up a real connected replica (`RunReplica`, Milestone 11) and
+  confirms `GET .../replication` reports it. All green under
+  `go test -race`, re-run fresh 8x; full repo suite green across 3
+  fresh full runs.
+- **Known limitations / deferred:**
+  - Dashboard pages (Query Explorer, Index Management, Aggregation
+    Explorer, Change Streams, Replication, Performance, Settings/
+    Security) are **not** wired in this milestone — per this project's
+    own plan, dashboard wiring for every completed engineering
+    milestone's API happens as one dedicated follow-up phase after all
+    13 engineering milestones are done, not milestone-by-milestone;
+    the backing APIs these pages need (this one included) now all
+    exist. Listed here, not silently dropped.
+  - No per-database "server health" subsystem checks were added to
+    `/readyz` (still Milestone 1's liveness-only behavior) — this
+    milestone's own per-database health is better expressed as
+    `GET /admin/v1/databases/{db}/stats`/`/cdc`/`/replication` (a
+    specific database can be unavailable while the process itself is
+    live), which those routes already cover; redesigning the
+    process-wide `/readyz` shape around multiple lazily-opened
+    databases was judged not to add anything those routes don't
+    already provide.
+  - No index recount/repair operation was added despite
+    `indexing.IndexDef.EntryCount`'s own doc comment flagging this
+    milestone as a natural place for one — nothing surfaced a concrete
+    need for it; adding it speculatively would be scope beyond what
+    was asked.
 
 ## Frontend Pages by Milestone (tracking, not a separate checklist)
 

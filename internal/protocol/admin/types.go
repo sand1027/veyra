@@ -13,6 +13,8 @@
 // data-plane protocol version (API_AND_SDK_SPEC.md §9).
 package admin
 
+import "time"
+
 // HealthStatus is the liveness/readiness state reported by the server.
 type HealthStatus string
 
@@ -60,4 +62,108 @@ type ErrorResponse struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+// --- Milestone 13: administrative API (local instance scope only —
+// no remote/cloud provisioning; docs/IMPLEMENTATION_CHECKLIST.md
+// Milestone 13). Every shape below is deliberately independent of the
+// internal engine types it reports on (indexing.IndexDef,
+// config.Config, ...), the same "wire shape decoupled from internal
+// representation" principle internal/protocol's data-plane conversion
+// layer and sdk/go's own types already follow, so an engine-internal
+// refactor never forces an administrative API/dashboard breaking
+// change.
+
+// DatabaseListResponse is returned by GET /admin/v1/databases.
+type DatabaseListResponse struct {
+	Databases []string `json:"databases"`
+}
+
+// CreateCollectionRequest is the body of
+// POST /admin/v1/databases/{db}/collections.
+type CreateCollectionRequest struct {
+	Name string `json:"name"`
+}
+
+// CollectionListResponse is returned by
+// GET /admin/v1/databases/{db}/collections.
+type CollectionListResponse struct {
+	Collections []string `json:"collections"`
+}
+
+// StorageStatsResponse is returned by
+// GET /admin/v1/databases/{db}/stats.
+type StorageStatsResponse struct {
+	MemtableBytes    int64  `json:"memtableBytes"`
+	MemtableEntries  int    `json:"memtableEntries"`
+	ImmutablePending bool   `json:"immutablePending"`
+	TableCount       int    `json:"tableCount"`
+	NextWALLSN       uint64 `json:"nextWalLsn"`
+	CollectionCount  int    `json:"collectionCount"`
+}
+
+// IndexInfo describes one index, for IndexListResponse.
+type IndexInfo struct {
+	Name       string   `json:"name"`
+	Collection string   `json:"collection"`
+	Fields     []string `json:"fields"`
+	Unique     bool     `json:"unique"`
+	Status     string   `json:"status"`
+	EntryCount int      `json:"entryCount"`
+	UseCount   int      `json:"useCount"`
+}
+
+// IndexListResponse is returned by
+// GET /admin/v1/databases/{db}/indexes.
+type IndexListResponse struct {
+	Indexes []IndexInfo `json:"indexes"`
+}
+
+// ConnectionsResponse is returned by GET /admin/v1/connections —
+// server-wide, not per-database, since gRPC connections aren't
+// scoped to one database at the transport level.
+type ConnectionsResponse struct {
+	Active int64 `json:"active"`
+}
+
+// CDCStatusResponse is returned by
+// GET /admin/v1/databases/{db}/cdc.
+type CDCStatusResponse struct {
+	LatestSeq          uint64 `json:"latestSeq"`
+	RetentionWatermark uint64 `json:"retentionWatermark"`
+	LiveSubscribers    int    `json:"liveSubscribers"`
+}
+
+// ReplicaInfo describes one currently-connected replica, for
+// ReplicationStatusResponse.
+type ReplicaInfo struct {
+	RemoteAddr  string    `json:"remoteAddr"`
+	ConnectedAt time.Time `json:"connectedAt"`
+	PrimaryLSN  uint64    `json:"primaryLsn"`
+	ReplicaLSN  uint64    `json:"replicaLsn"`
+	LagLSN      uint64    `json:"lagLsn"`
+}
+
+// ReplicationStatusResponse is returned by
+// GET /admin/v1/databases/{db}/replication.
+type ReplicationStatusResponse struct {
+	Replicas []ReplicaInfo `json:"replicas"`
+}
+
+// ConfigResponse is returned by GET /admin/v1/config — every
+// non-secret field of the running config.Config (there are currently
+// no secret-shaped fields in config.Config at all; this type exists
+// so adding one later is a deliberate, reviewable decision about
+// whether to expose it here, not an accidental `encoding/json`
+// struct-tag omission).
+type ConfigResponse struct {
+	Environment     string `json:"environment"`
+	HTTPAddr        string `json:"httpAddr"`
+	GRPCAddr        string `json:"grpcAddr"`
+	DataDir         string `json:"dataDir"`
+	MaxConnections  int    `json:"maxConnections"`
+	LogLevel        string `json:"logLevel"`
+	LogFormat       string `json:"logFormat"`
+	ShutdownTimeout string `json:"shutdownTimeout"`
+	MetricsEnabled  bool   `json:"metricsEnabled"`
 }

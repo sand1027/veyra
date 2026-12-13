@@ -1,0 +1,333 @@
+// Milestone 13's administrative API: database/collection management,
+// storage/index/connection statistics, CDC/replication status, and
+// config inspection for the locally running instance — explicitly not
+// remote/cloud provisioning (docs/IMPLEMENTATION_CHECKLIST.md
+// Milestone 13; docs/API_AND_SDK_SPEC.md §8 keeps this kind of
+// surface out of sdk/go on purpose, a veyra-cli/dashboard concern).
+//
+// Every route requires a valid session (the same
+// *auth.SessionManager/session-token mechanism the gRPC data plane
+// uses — see resolveSessionFor) whose role is auth.RoleDBAdmin, per
+// docs/DEPLOYMENT_AND_SECURITY.md §7's RBAC model: this is the first
+// place in the codebase that actually *enforces* a role rather than
+// merely recording and returning one (Milestone 9's Authenticate did
+// the latter only).
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"veyra/internal/auth"
+	"veyra/internal/config"
+	"veyra/internal/engine/cdc"
+	"veyra/internal/engine/indexing"
+	"veyra/internal/observability/metrics"
+	"veyra/internal/protocol/admin"
+)
+
+// adminDeps bundles what the administrative API's handlers need,
+// beyond the logger/metrics NewHTTPHandler already took for the
+// Milestone 1 health/metrics routes — its own type so adding an
+// admin-surface dependency later doesn't keep growing
+// NewHTTPHandler's own parameter list.
+type adminDeps struct {
+	cfg      config.Config
+	dbs      *DatabaseSet
+	sessions *auth.SessionManager
+	conns    *connectionTracker
+	repl     *GRPCReplicationServer
+}
+
+func registerAdminRoutes(mux *http.ServeMux, reg *metrics.Registry, deps adminDeps) {
+	route := func(pattern string, scoped bool, handler http.HandlerFunc) {
+		var guarded http.HandlerFunc
+		if scoped {
+			guarded = requireAdminForPathDatabase(deps.sessions, handler)
+		} else {
+			guarded = requireAdmin(deps.sessions, handler)
+		}
+		mux.Handle(pattern, instrument(reg, pattern, guarded))
+	}
+
+	route("GET /admin/v1/config", false, handleAdminConfig(deps))
+	route("GET /admin/v1/connections", false, handleAdminConnections(deps))
+	route("GET /admin/v1/databases", false, handleAdminListDatabases(deps))
+
+	route("GET /admin/v1/databases/{db}/collections", true, handleAdminListCollections(deps))
+	route("POST /admin/v1/databases/{db}/collections", true, handleAdminCreateCollection(deps))
+	route("DELETE /admin/v1/databases/{db}/collections/{name}", true, handleAdminDropCollection(deps))
+	route("GET /admin/v1/databases/{db}/stats", true, handleAdminStats(deps))
+	route("GET /admin/v1/databases/{db}/indexes", true, handleAdminIndexes(deps))
+	route("GET /admin/v1/databases/{db}/cdc", true, handleAdminCDCStatus(deps))
+	route("GET /admin/v1/databases/{db}/replication", true, handleAdminReplicationStatus(deps))
+}
+
+// authenticateSession extracts and validates a "Bearer <token>"
+// session token from r, with no role check — authentication
+// (identity) is deliberately separate from authorization (role),
+// following ordinary REST convention: a missing/invalid/expired token
+// is 401 Unauthorized, while a valid token with an insufficient role
+// is 403 Forbidden, and the two must stay distinguishable rather than
+// both collapsing to a single "false."
+func authenticateSession(sessions *auth.SessionManager, r *http.Request) (auth.Session, bool) {
+	authz := r.Header.Get("Authorization")
+	token, ok := strings.CutPrefix(authz, "Bearer ")
+	if !ok || token == "" {
+		return auth.Session{}, false
+	}
+	sess, err := sessions.Validate(token)
+	if err != nil {
+		return auth.Session{}, false
+	}
+	return sess, true
+}
+
+// requireAdmin guards a server-wide (not database-scoped) admin route:
+// 401 for no/invalid session, 403 for a valid session whose role isn't
+// auth.RoleDBAdmin.
+func requireAdmin(sessions *auth.SessionManager, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := authenticateSession(sessions, r)
+		if !ok {
+			writeAdminError(w, http.StatusUnauthorized, "unauthorized", "a valid session token is required (Authorization: Bearer <token>)")
+			return
+		}
+		if sess.Role != auth.RoleDBAdmin {
+			writeAdminError(w, http.StatusForbidden, "forbidden", "the DBAdmin role is required for administrative operations")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// requireAdminForPathDatabase guards a /admin/v1/databases/{db}/...
+// route: beyond requireAdmin's checks, the session must also be
+// authenticated against the exact database named in the path — the
+// same scoping rule resolveSessionFor enforces for the data plane,
+// applied here too so a DBAdmin session for one database can't
+// administer another.
+func requireAdminForPathDatabase(sessions *auth.SessionManager, next http.HandlerFunc) http.HandlerFunc {
+	return requireAdmin(sessions, func(w http.ResponseWriter, r *http.Request) {
+		sess, _ := authenticateSession(sessions, r) // already validated by requireAdmin
+		if sess.Database != r.PathValue("db") {
+			writeAdminError(w, http.StatusForbidden, "forbidden", "session is not authenticated against this database")
+			return
+		}
+		next(w, r)
+	})
+}
+
+func writeAdminError(w http.ResponseWriter, status int, code, message string) {
+	var resp admin.ErrorResponse
+	resp.Error.Code = code
+	resp.Error.Message = message
+	writeJSON(w, status, resp)
+}
+
+// writeAdminErrorFromEngine maps an engine error to an HTTP status the
+// same way translateError maps engine errors to gRPC status codes —
+// deliberately the same classification logic (isOneOf), just a
+// different wire encoding, so the two surfaces can never disagree
+// about what counts as "not found" vs "already exists" vs "invalid."
+func writeAdminErrorFromEngine(w http.ResponseWriter, err error) {
+	switch {
+	case isOneOf(err,
+		"collection: collection not found",
+		"collection: invalid collection name",
+		"indexing: index not found",
+	):
+		writeAdminError(w, http.StatusNotFound, "not_found", err.Error())
+	case isOneOf(err,
+		"collection: collection already exists",
+		"collection: duplicate _id",
+		"indexing: index already exists",
+		"indexing: unique index violation",
+	):
+		writeAdminError(w, http.StatusConflict, "already_exists", err.Error())
+	case isOneOf(err, "indexing: invalid index definition"):
+		writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	default:
+		writeAdminError(w, http.StatusInternalServerError, "internal", err.Error())
+	}
+}
+
+func handleAdminConfig(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cfg := deps.cfg
+		writeJSON(w, http.StatusOK, admin.ConfigResponse{
+			Environment:     cfg.Environment,
+			HTTPAddr:        cfg.HTTPAddr,
+			GRPCAddr:        cfg.GRPCAddr,
+			DataDir:         cfg.DataDir,
+			MaxConnections:  cfg.MaxConnections,
+			LogLevel:        cfg.LogLevel,
+			LogFormat:       cfg.LogFormat,
+			ShutdownTimeout: cfg.ShutdownTimeout.String(),
+			MetricsEnabled:  cfg.MetricsEnabled,
+		})
+	}
+}
+
+func handleAdminConnections(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, admin.ConnectionsResponse{Active: deps.conns.Active()})
+	}
+}
+
+func handleAdminListDatabases(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		names, err := deps.dbs.ListNames()
+		if err != nil {
+			writeAdminError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, admin.DatabaseListResponse{Databases: names})
+	}
+}
+
+func handleAdminListCollections(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		names, err := db.Collections.ListCollections(r.Context())
+		if err != nil {
+			writeAdminErrorFromEngine(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, admin.CollectionListResponse{Collections: names})
+	}
+}
+
+func handleAdminCreateCollection(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req admin.CreateCollectionRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		if err := db.Collections.CreateCollection(r.Context(), req.Name); err != nil {
+			writeAdminErrorFromEngine(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}
+}
+
+func handleAdminDropCollection(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		if err := db.Collections.DropCollection(r.Context(), r.PathValue("name")); err != nil {
+			writeAdminErrorFromEngine(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func handleAdminStats(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		names, err := db.Collections.ListCollections(r.Context())
+		if err != nil {
+			writeAdminErrorFromEngine(w, err)
+			return
+		}
+		stats := db.Store.Stats()
+		writeJSON(w, http.StatusOK, admin.StorageStatsResponse{
+			MemtableBytes:    stats.MemtableBytes,
+			MemtableEntries:  stats.MemtableEntries,
+			ImmutablePending: stats.ImmutablePending,
+			TableCount:       stats.TableCount,
+			NextWALLSN:       stats.NextWALLSN,
+			CollectionCount:  len(names),
+		})
+	}
+}
+
+func handleAdminIndexes(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		names, err := db.Collections.ListCollections(r.Context())
+		if err != nil {
+			writeAdminErrorFromEngine(w, err)
+			return
+		}
+		var out []admin.IndexInfo
+		for _, name := range names {
+			defs, err := indexing.ListIndexes(r.Context(), db.Store, name)
+			if err != nil {
+				writeAdminErrorFromEngine(w, err)
+				return
+			}
+			for _, d := range defs {
+				out = append(out, admin.IndexInfo{
+					Name: d.Name, Collection: d.Collection, Fields: d.Fields,
+					Unique: d.Unique, Status: string(d.Status), EntryCount: d.EntryCount, UseCount: d.UseCount,
+				})
+			}
+		}
+		writeJSON(w, http.StatusOK, admin.IndexListResponse{Indexes: out})
+	}
+}
+
+func handleAdminCDCStatus(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		wm, err := cdc.Watermark(r.Context(), db.Store)
+		if err != nil {
+			writeAdminError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, admin.CDCStatusResponse{
+			LatestSeq:          db.Store.CurrentSeq(),
+			RetentionWatermark: wm,
+			LiveSubscribers:    db.Collections.CDC().SubscriberCount(),
+		})
+	}
+}
+
+func handleAdminReplicationStatus(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		dbName := r.PathValue("db")
+		if _, err := deps.dbs.Get(r.Context(), dbName); err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		var replicas []admin.ReplicaInfo
+		if deps.repl != nil {
+			for _, s := range deps.repl.ActiveSessions(dbName) {
+				replicas = append(replicas, admin.ReplicaInfo{
+					RemoteAddr: s.RemoteAddr, ConnectedAt: s.ConnectedAt,
+					PrimaryLSN: s.PrimaryLSN, ReplicaLSN: s.ReplicaLSN, LagLSN: s.LagLSN,
+				})
+			}
+		}
+		writeJSON(w, http.StatusOK, admin.ReplicationStatusResponse{Replicas: replicas})
+	}
+}

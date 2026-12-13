@@ -42,12 +42,18 @@ type App struct {
 func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *tracing.Provider) *App {
 	reg.BuildInfo.WithLabelValues(buildinfo.Version, buildinfo.Commit, buildinfo.GoVersion()).Set(1)
 
-	httpHandler := NewHTTPHandler(logger, reg, cfg.MetricsEnabled)
-
 	dbs := NewDatabaseSet(cfg.DataDir, storage.Options{})
 	grpcDataServer := NewGRPCServer(dbs, logger)
 	grpcReplicationServer := NewGRPCReplicationServer(dbs, grpcDataServer.Sessions(), logger)
 	conns := &connectionTracker{}
+
+	httpHandler := NewHTTPHandler(logger, reg, cfg.MetricsEnabled, adminDeps{
+		cfg:      cfg,
+		dbs:      dbs,
+		sessions: grpcDataServer.Sessions(),
+		conns:    conns,
+		repl:     grpcReplicationServer,
+	})
 
 	grpcSrv := grpc.NewServer(
 		grpc.ChainUnaryInterceptor(conns.unaryInterceptor, unaryTimeoutInterceptor),
