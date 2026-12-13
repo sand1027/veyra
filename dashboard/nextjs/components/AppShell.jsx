@@ -4,15 +4,13 @@ import LogoutButton from "@/components/LogoutButton";
 
 /**
  * AppShell is the dashboard's persistent layout: top bar + sidebar
- * navigation, per docs/FRONTEND_DESIGN.md §2. Only "Overview" is a real
- * page at this milestone; the remaining sections are listed but marked
- * "Coming soon" rather than linking to a page with fabricated content —
- * each is enabled as the milestone that implements its backend lands
- * (Collections/Query Explorer/Indexes with Milestones 4-6, Change
- * Streams with Milestone 10, Replication's topology/health view with
- * Milestone 11, Performance's storage/connection metrics with
- * Milestone 9, and Security's user/role management with Milestone 13;
- * Settings remains "Coming soon" pending its own Milestone 13 wiring.
+ * navigation, per docs/FRONTEND_DESIGN.md §2. Every nav item now links
+ * to a real page; several (Replication's sync/conflict sections,
+ * Performance's throughput/slow-queries, Security's API
+ * keys/allowlisting, Settings' project/tier/region/TLS settings) show
+ * an explicit "not yet available" notice for the parts of their
+ * design doc section that this self-hosted implementation has no
+ * backend for, rather than fabricating data for them.
  */
 const NAV_SECTIONS = [
   { href: "/", label: "Overview", enabled: true },
@@ -24,7 +22,7 @@ const NAV_SECTIONS = [
   { href: "/replication", label: "Replication", enabled: true },
   { href: "/performance", label: "Performance", enabled: true },
   { href: "/security", label: "Security", enabled: true },
-  { href: "/settings", label: "Settings", enabled: false },
+  { href: "/settings", label: "Settings", enabled: true },
 ];
 
 export default function AppShell({ children, session }) {
