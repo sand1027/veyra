@@ -70,14 +70,38 @@ yet — auth arrives in Milestone 9/13).
 unused), no auth on the admin API, `/readyz` not yet distinct from
 `/healthz` (no subsystems to check), no Docker-native healthcheck command.
 
-## Milestone 2 — Document Model and Serialization ☐ Not started
+## Milestone 2 — Document Model and Serialization ✅ Complete
 
-- [ ] Document type: unique IDs, nested objects/arrays, strings, int64/
-      float64, booleans, null.
-- [ ] Versioned binary serialization format + reader/writer.
-- [ ] Document validation.
-- [ ] Tests: round-trip, nested structures, large documents, invalid
-      documents, format-version compatibility.
+(This entry was completed in an earlier session alongside Milestone
+3's WAL — commit `dbeb4eb` — but never marked done here until this
+pass; the code, and every item below, has been in place and covered
+by the full-repo test suite throughout this document's later
+milestones.)
+
+- [x] Document type (`internal/engine/document`): `Value` (null/bool/
+      int64/float64/string/array/object, keeping int64 and float64
+      distinct rather than collapsing to one numeric type), `Object`
+      (ordered fields, key validation — rejects empty/NUL/`$`-prefixed
+      keys so the reserved-operator namespace later milestones rely on
+      is enforced from the start), `Document` (requires a string `_id`),
+      `ID` (ULID-like, sortable, embeds a timestamp).
+- [x] Versioned binary serialization (`codec.go`): `Marshal`/
+      `Unmarshal`, `MarshalDocument`/`UnmarshalDocument`, a format
+      version byte for future evolution, fuzz-tested
+      (`codec_fuzz_test.go`) for decode-side panics/crashes on
+      arbitrary input, not just valid round-trips.
+- [x] Document validation: key rules (`Object.ValidateKey`), depth
+      limits (`checkDepth`), `_id` presence/type.
+- [x] `FromGo`/`ToGo`/`FromGoDocument`/`ToGoDocument` (`convert.go`):
+      the bridge every later milestone's map-based CRUD API
+      (`engine/collection`, the gRPC server's loose conversions,
+      `sdk/go`) builds on.
+- **Tests**: round-trip (`codec_test.go`), nested structures/arrays
+  (`document_test.go`, `object_test.go`), ID ordering/parsing
+  (`id_test.go`), value-kind edge cases (`value_test.go`), Go-value
+  conversion (`convert_test.go`), and a Go fuzz target for the decoder.
+  All green under `go test -race`, exercised continuously by every
+  later milestone's own tests building on this package.
 
 ## Milestone 3 — Storage Engine ✅ Complete (benchmarks pending)
 
