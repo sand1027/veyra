@@ -1189,15 +1189,36 @@ supplied* LSN rather than always generating its own.
 
 ## Frontend Pages by Milestone (tracking, not a separate checklist)
 
-| Dashboard page | Unlocked by |
-|---|---|
-| Overview (server status) | Milestone 1 ✅ |
-| Overview (storage/ops/connections/events) | Milestones 3–4, 10 |
-| Collections / Document Explorer | Milestone 4 |
-| Query Explorer | Milestone 5 |
-| Indexes | Milestone 6 |
-| Aggregation Explorer | Milestone 7 |
-| Change Streams | Milestone 10 |
-| Replication | Milestone 11 |
-| Performance | Milestones 5, 6, 9 (execution/index stats, connection metrics) |
-| Security / Settings | Milestones 9, 13 |
+All 14 dashboard-wiring tasks below are done: every nav item in
+`dashboard/nextjs/components/AppShell.jsx` links to a real page, each
+backed by the admin HTTP API (extended where the browser-facing gap
+required it — login/logout, document CRUD, aggregate/explain, SSE
+watch, and user management were all added as part of this wiring
+work, on top of engine functionality each milestone below already
+implemented). See the "Dashboard wiring (N/N)" commits for the
+page-by-page detail, including exactly which design-doc sub-sections
+(`docs/FRONTEND_DESIGN.md`) have no backend yet and are labeled "not
+yet available" in the UI rather than faked: Replication's
+synchronization-status/conflict-inspection sections (§3.7, no
+`internal/engine/sync` HTTP exposure), Performance's throughput/
+latency charts and slow-queries table (§3.8, no per-query execution
+statistics), Security's API keys and IP allowlisting (§3.9, no
+backend concept at all in this self-hosted implementation), and
+Settings' project/resource-tier/region/TLS/idle-timeout sections
+(§3.11, cloud-control-plane concepts out of this implementation's
+scope).
+
+| Dashboard page | Unlocked by | Status |
+|---|---|---|
+| Overview (server status) | Milestone 1 ✅ | Done |
+| Overview (storage/ops/connections/events) | Milestones 3–4, 10 | Not started (Overview still shows only server status; storage/ops/connections/events cards are a follow-up, not covered by the 14 wiring tasks above) |
+| Login / session | — | Done |
+| Collections / Document Explorer | Milestone 4 | Done |
+| Query Explorer | Milestone 5 | Done |
+| Indexes | Milestone 6 | Done |
+| Aggregation Explorer | Milestone 7 | Done |
+| Change Streams | Milestone 10 | Done |
+| Replication | Milestone 11 | Done (topology/health real; sync/conflict sections labeled not yet available) |
+| Performance | Milestones 5, 6, 9 (execution/index stats, connection metrics) | Done (storage/connection metrics real; throughput/latency/slow-queries labeled not yet available) |
+| Security | Milestone 13 | Done (users/roles real; API keys/IP allowlisting labeled not yet available) |
+| Settings | Milestone 13 | Done (instance config real; project/tier/region/TLS/idle-timeout labeled not yet available) |
