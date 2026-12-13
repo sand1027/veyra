@@ -18,10 +18,12 @@ import (
 )
 
 // FormatVersion is written as the first byte of every segment file.
-// Unlike the record format (which is versioned per-record via the
-// RecordType/Payload shape staying additive), this versions the
-// segment file's own framing, per docs/STORAGE_ENGINE_DESIGN.md §10.
-const FormatVersion byte = 1
+// Bumped to 2 in Milestone 8 when the record body gained a TxnID
+// field (see record.go's RecordType doc comment) — a breaking change
+// to the body layout, not an additive one, so old (version 1) WAL
+// directories are rejected outright rather than silently
+// misinterpreted.
+const FormatVersion byte = 2
 
 // DefaultSegmentSize is the size threshold (in bytes of record data,
 // not counting the 1-byte segment header) at which a segment is sealed
@@ -147,9 +149,69 @@ func (w *WAL) Append(ctx context.Context, recType RecordType, key, value []byte)
 	if w.closed {
 		return 0, fmt.Errorf("wal: append on closed WAL")
 	}
+	return w.appendLocked(0, recType, key, value)
+}
 
+// TxnOp is one Put/Delete operation within a multi-op transaction
+// appended via AppendTxn.
+type TxnOp struct {
+	Type  RecordType // RecordPut or RecordDelete
+	Key   []byte
+	Value []byte
+}
+
+// AppendTxn durably writes a whole multi-document transaction as one
+// contiguous, atomic-from-the-WAL's-perspective sequence: a
+// TXN_BEGIN record, one record per op (each tagged with the
+// transaction's ID), and a TXN_COMMIT record — all under a single
+// hold of the WAL's lock, so no other Append/AppendTxn call can
+// interleave a record in the middle of it. It returns the commit
+// record's LSN, which the caller (engine/storage) uses as the single
+// MVCC sequence number for every op in the transaction — see
+// docs/TRANSACTIONS_AND_CONCURRENCY.md §3.6 step 5: every mutation in
+// one transaction shares one commit timestamp.
+//
+// ops must be non-empty (an empty transaction has nothing to commit
+// and is rejected rather than silently writing an empty
+// begin/commit pair).
+func (w *WAL) AppendTxn(ctx context.Context, ops []TxnOp) (commitLSN uint64, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(ops) == 0 {
+		return 0, fmt.Errorf("wal: AppendTxn requires at least one operation")
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.closed {
+		return 0, fmt.Errorf("wal: append on closed WAL")
+	}
+
+	txnID, err := w.appendLocked(0, RecordTxnBegin, nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("wal: writing TXN_BEGIN: %w", err)
+	}
+
+	for i, op := range ops {
+		if _, err := w.appendLocked(txnID, op.Type, op.Key, op.Value); err != nil {
+			return 0, fmt.Errorf("wal: writing txn op %d: %w", i, err)
+		}
+	}
+
+	commitLSN, err = w.appendLocked(txnID, RecordTxnCommit, nil, nil)
+	if err != nil {
+		return 0, fmt.Errorf("wal: writing TXN_COMMIT: %w", err)
+	}
+	return commitLSN, nil
+}
+
+// appendLocked is Append/AppendTxn's shared core; the caller must
+// already hold w.mu.
+func (w *WAL) appendLocked(txnID uint64, recType RecordType, key, value []byte) (uint64, error) {
 	lsn := w.nextLSN
-	rec := Record{LSN: lsn, Type: recType, Key: key, Value: value}
+	rec := Record{LSN: lsn, Type: recType, TxnID: txnID, Key: key, Value: value}
 	encoded, err := encodeRecord(rec)
 	if err != nil {
 		return 0, fmt.Errorf("wal: encoding record: %w", err)

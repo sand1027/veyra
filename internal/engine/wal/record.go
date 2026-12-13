@@ -9,15 +9,25 @@ import (
 )
 
 // RecordType identifies what kind of mutation a Record represents.
-// Milestone 3 only needs Put/Delete; transaction framing
-// (TXN_BEGIN/COMMIT/ABORT per docs/STORAGE_ENGINE_DESIGN.md §2.2) is
-// added in Milestone 8 as additional RecordType values, which this
-// format accommodates without changing the record layout.
+// RecordTxnBegin/Commit/Abort were added in Milestone 8 — anticipated
+// by Milestone 3's design (docs/STORAGE_ENGINE_DESIGN.md §2.2) but not
+// implemented until the transaction manager needed them. Adding them
+// required bumping FormatVersion (1 -> 2): the body layout gained a
+// TxnID field on every record, not something the old layout could
+// represent without this. No in-place reinterpretation of old bytes —
+// version 1 files are simply not readable by this build, consistent
+// with the "explicit offline migration, not silent reinterpretation"
+// rule in docs/STORAGE_ENGINE_DESIGN.md §10 (no migration tool exists
+// because no version-1 data has ever been deployed outside this
+// project's own tests).
 type RecordType uint8
 
 const (
 	RecordPut RecordType = iota + 1
 	RecordDelete
+	RecordTxnBegin
+	RecordTxnCommit
+	RecordTxnAbort
 )
 
 func (t RecordType) String() string {
@@ -26,6 +36,12 @@ func (t RecordType) String() string {
 		return "PUT"
 	case RecordDelete:
 		return "DELETE"
+	case RecordTxnBegin:
+		return "TXN_BEGIN"
+	case RecordTxnCommit:
+		return "TXN_COMMIT"
+	case RecordTxnAbort:
+		return "TXN_ABORT"
 	default:
 		return fmt.Sprintf("UNKNOWN(%d)", uint8(t))
 	}
@@ -33,31 +49,53 @@ func (t RecordType) String() string {
 
 // Record is one logical WAL entry.
 type Record struct {
-	LSN   uint64
-	Type  RecordType
+	LSN  uint64
+	Type RecordType
+	// TxnID identifies the transaction this record belongs to: the LSN
+	// of that transaction's own TXN_BEGIN record (which is also itself
+	// tagged with that same TxnID). 0 means "not part of an explicit
+	// multi-op transaction" — a plain Append call is still, formally,
+	// its own trivially-committed one-record transaction per
+	// docs/TRANSACTIONS_AND_CONCURRENCY.md §1, it just never needed a
+	// separate begin/commit pair to say so before Milestone 8.
+	TxnID uint64
 	Key   []byte
-	Value []byte // unused (nil) for RecordDelete
+	Value []byte // unused (nil) for RecordDelete and the TXN_* types
 }
 
 var crc32cTable = crc32.MakeTable(crc32.Castagnoli)
 
 // encodeRecord produces the on-disk bytes for rec:
-// [LSN(8)][Length(4)][CRC32C(4)][RecordType(1)][Payload], matching
-// docs/STORAGE_ENGINE_DESIGN.md §2.2. Length and CRC32C cover
-// (RecordType + Payload) only, not the LSN/Length fields themselves —
-// exactly as specified there.
+// [LSN(8)][Length(4)][CRC32C(4)][RecordType(1)][TxnID uvarint][Payload],
+// matching docs/STORAGE_ENGINE_DESIGN.md §2.2. Length and CRC32C cover
+// everything from RecordType onward, not the LSN/Length fields
+// themselves — exactly as specified there. Payload is empty for the
+// TXN_* types (they only carry TxnID, no key/value); Put/Delete
+// require a non-empty key, same as before Milestone 8.
 func encodeRecord(rec Record) ([]byte, error) {
-	if len(rec.Key) == 0 {
-		return nil, fmt.Errorf("wal: record key must not be empty")
+	switch rec.Type {
+	case RecordPut, RecordDelete:
+		if len(rec.Key) == 0 {
+			return nil, fmt.Errorf("wal: record key must not be empty")
+		}
+	case RecordTxnBegin, RecordTxnCommit, RecordTxnAbort:
+		// no key/value
+	default:
+		return nil, fmt.Errorf("wal: unknown record type %d", rec.Type)
 	}
 
-	body := make([]byte, 0, 1+5+len(rec.Key)+5+len(rec.Value))
+	body := make([]byte, 0, 1+5+5+len(rec.Key)+5+len(rec.Value))
 	body = append(body, byte(rec.Type))
-	body = binary.AppendUvarint(body, uint64(len(rec.Key)))
-	body = append(body, rec.Key...)
-	if rec.Type == RecordPut {
+	body = binary.AppendUvarint(body, rec.TxnID)
+	switch rec.Type {
+	case RecordPut:
+		body = binary.AppendUvarint(body, uint64(len(rec.Key)))
+		body = append(body, rec.Key...)
 		body = binary.AppendUvarint(body, uint64(len(rec.Value)))
 		body = append(body, rec.Value...)
+	case RecordDelete:
+		body = binary.AppendUvarint(body, uint64(len(rec.Key)))
+		body = append(body, rec.Key...)
 	}
 
 	checksum := crc32.Checksum(body, crc32cTable)
@@ -106,24 +144,40 @@ func decodeRecord(buf []byte) (Record, int, error) {
 		return Record{}, 0, fmt.Errorf("wal: checksum mismatch at LSN %d (corrupt record)", lsn)
 	}
 
+	if len(body) < 1 {
+		return Record{}, 0, fmt.Errorf("wal: empty record body")
+	}
 	recType := RecordType(body[0])
 	pos := 1
-	key, n, err := readLenPrefixed(body[pos:])
-	if err != nil {
-		return Record{}, 0, fmt.Errorf("wal: decoding key: %w", err)
+
+	txnID, n := binary.Uvarint(body[pos:])
+	if n <= 0 {
+		return Record{}, 0, fmt.Errorf("wal: decoding txn id: invalid uvarint")
 	}
 	pos += n
 
-	var value []byte
+	var key, value []byte
+	var err error
 	switch recType {
 	case RecordPut:
+		key, n, err = readLenPrefixed(body[pos:])
+		if err != nil {
+			return Record{}, 0, fmt.Errorf("wal: decoding key: %w", err)
+		}
+		pos += n
 		value, n, err = readLenPrefixed(body[pos:])
 		if err != nil {
 			return Record{}, 0, fmt.Errorf("wal: decoding value: %w", err)
 		}
 		pos += n
 	case RecordDelete:
-		// no value
+		key, n, err = readLenPrefixed(body[pos:])
+		if err != nil {
+			return Record{}, 0, fmt.Errorf("wal: decoding key: %w", err)
+		}
+		pos += n
+	case RecordTxnBegin, RecordTxnCommit, RecordTxnAbort:
+		// no key/value
 	default:
 		return Record{}, 0, fmt.Errorf("wal: unknown record type %d", recType)
 	}
@@ -132,7 +186,7 @@ func decodeRecord(buf []byte) (Record, int, error) {
 		return Record{}, 0, fmt.Errorf("wal: %d trailing byte(s) in record body", len(body)-pos)
 	}
 
-	return Record{LSN: lsn, Type: recType, Key: key, Value: value}, total, nil
+	return Record{LSN: lsn, Type: recType, TxnID: txnID, Key: key, Value: value}, total, nil
 }
 
 func readLenPrefixed(buf []byte) ([]byte, int, error) {
