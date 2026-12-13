@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"veyra/internal/engine/cdc"
 	"veyra/internal/engine/document"
 	"veyra/internal/engine/indexing"
 	"veyra/internal/engine/storage"
@@ -49,14 +50,23 @@ func ValidateName(name string) error {
 // by the server in Milestone 9 by running one Collections per named
 // database, not by this package).
 type Collections struct {
-	store *storage.Storage
-	mu    sync.Mutex // serializes catalog create/drop against each other (not required for data CRUD, which Storage already serializes correctly)
+	store       *storage.Storage
+	mu          sync.Mutex // serializes catalog create/drop against each other (not required for data CRUD, which Storage already serializes correctly)
+	broadcaster *cdc.Broadcaster
 }
 
-// New wraps store.
+// New wraps store. Every CRUD write also durably appends a change
+// event (internal/engine/cdc) in the same atomic WAL transaction as
+// the mutation itself, and fans it out live to whatever is currently
+// subscribed via CDC() — see crud.go's writeWithChangeEvent.
 func New(store *storage.Storage) *Collections {
-	return &Collections{store: store}
+	return &Collections{store: store, broadcaster: cdc.NewBroadcaster(0, 0)}
 }
+
+// CDC returns the change-event broadcaster backing this Collections,
+// for a caller (a future Watch RPC handler, or a test) to Subscribe/
+// Follow against.
+func (c *Collections) CDC() *cdc.Broadcaster { return c.broadcaster }
 
 // CreateCollection creates an empty collection. Returns
 // ErrCollectionAlreadyExists if it already exists (including implicitly,

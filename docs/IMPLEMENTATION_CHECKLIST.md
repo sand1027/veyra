@@ -701,13 +701,144 @@ falls short of without saying so.
     milestone) — `sdk/go` callers decoding aggregation output should
     expect `float64`, not `int64`, for these fields.
 
-## Milestone 10 — CDC Engine ☐ Not started
+## Milestone 10 — CDC Engine ✅ Complete
 
-- [ ] WAL-derived change events (INSERT/UPDATE/DELETE/REPLACE), durable
-      offsets, ordering, checkpoints, replay, filtering, backpressure.
-- [ ] Guarantee: only committed mutations are published.
-- [ ] Tests: replay correctness, duplicate/at-least-once handling,
-      backpressure under a deliberately slow consumer.
+This milestone required one lower-layer extension before the change
+log itself could be built atomically: a change-log entry's key embeds
+the seq of the mutation it describes, but a seq doesn't exist until
+the WAL assigns it at append time, which is also when a `[]wal.TxnOp`'s
+keys are already fixed.
+
+- [x] **`storage.WriteTxnFunc`** (`internal/engine/storage`): like
+      `WriteTxn`, but `ops` is produced by a callback that receives the
+      seq the transaction's WAL begin-record is about to be assigned —
+      the earliest point that seq is knowable — before any op is
+      written anywhere. `WriteTxn` itself is now a thin wrapper around
+      it. Correctness (the peeked seq always matches what the WAL
+      actually assigns) relies on `storage.mu` being held for the
+      whole peek-to-append span, which it already was for `WriteTxn`;
+      verified by a dedicated test asserting the key the callback
+      built from the peeked seq is genuinely where the value landed,
+      plus a test that a rejected (empty-ops) call burns no LSN.
+- [x] **Change event model** (`internal/engine/cdc`): `Event`
+      (`Seq`/`Collection`/`Op`/`DocumentID`/`Before`/`After`/
+      `CommitTimestamp`/`TxnID`, per `docs/CDC_AND_REPLICATION.md` §1),
+      a compact binary codec reusing `document.MarshalDocument` for the
+      before/after images, and a dedicated keyspace (`$cdc` + an
+      8-byte big-endian seq, so ascending key order is exactly
+      ascending seq order with no secondary sort).
+  - `CommitTimestamp.Physical` is plain wall-clock time, `Logical` is
+    always 0 — Veyra has no real Hybrid Logical Clock yet (unchanged
+    from Milestone 8's own scope notes); this only matters for
+    cross-node causal ordering, which doesn't exist until Milestone
+    11/12, so nothing today relies on it.
+  - `Op` covers insert/update/delete; a full-document `ReplaceOne` is
+    published as an "update" (both images present), not a fourth kind
+    of event, since `docs/CDC_AND_REPLICATION.md`'s own event model
+    only has those three.
+- [x] **Atomic, durable publish** (`internal/engine/collection`):
+      `Collections.writeWithChangeEvent` commits the document's own
+      Put/Delete and its change-log entry in one `storage.WriteTxnFunc`
+      call, wired into `InsertOne`/`UpdateOne`/`UpdateMany`/
+      `DeleteOne`/`DeleteMany`/`ReplaceOne` in place of their previous
+      bare `store.Put`/`store.Delete` calls — `docs/CDC_AND_REPLICATION.md`
+      §3's "a change event exists if and only if its mutation
+      committed" guarantee enforced by the WAL itself, not by ordering
+      two separate writes and hoping nothing crashes in between (the
+      same class of gap Milestone 6's index maintenance still has,
+      documented there, deliberately not repeated here).
+  - The event's exposed `Seq` is the transaction's WAL begin-record LSN
+    (what `WriteTxnFunc`'s callback is given), not storage's own
+    internal MVCC commit seq for the data key (a few LSNs later, the
+    shared commit record for the mutation+event pair) — both are real,
+    unique, monotonically increasing WAL LSNs; CDC consistently uses
+    the former everywhere (the key, `Event.Seq`, `Scan`'s ordering) so
+    they never disagree with each other for the same event.
+- [x] **Replay** (`cdc.Scan`): a plain scan of the change-log keyspace
+      (reusing `storage.Storage`'s existing full-keyspace `Scanner`,
+      the same fallback access path `engine/collection`'s own
+      collection-scan already uses — not a bespoke mechanism),
+      returning events with `seq > afterSeq` in ascending order,
+      optionally filtered to one collection, optionally limited.
+- [x] **Checkpoints and retention** (`cdc.PruneOlderThan`/`Retention`):
+      age-based pruning (default 24h, matching
+      `docs/CDC_AND_REPLICATION.md` §3) that deletes aged-out entries
+      and advances a persisted watermark; `Scan`/`Follow` return the
+      distinct `ErrCheckpointTooOld` (§5) when resuming from a
+      checkpoint whose next event has already been pruned — but never
+      for the "start from the very beginning" sentinel (`afterSeq==0`,
+      which can't have been pruned since seq is never actually 0), and
+      never for a checkpoint that happens to equal the newest pruned
+      event (nothing the consumer hasn't seen is actually missing in
+      that case) — a real bug, caught by the first version of this
+      test asserting the wrong thing, not a hypothetical one.
+- [x] **Live delivery and backpressure** (`cdc.Broadcaster`/
+      `Subscriber`): a bounded per-subscriber channel (default 1,000,
+      per `docs/CDC_AND_REPLICATION.md` §8); `Publish` never blocks a
+      writer on a slow subscriber — a full buffer just stops receiving
+      new live events (durably unaffected: they're still in the log,
+      recoverable via `Scan`) — and a subscriber whose buffer has
+      stayed full past a pause threshold (default 30s) is disconnected
+      with `ErrSlowConsumer`, forcing a reconnect-and-resume exactly
+      like any other disconnect.
+  - `cdc.Follow` combines a durable backlog (`Scan` from a checkpoint)
+    with the live feed, subscribing *before* scanning the backlog and
+    deduplicating by seq, so no event can be missed in the gap between
+    "backlog scan takes its snapshot" and "live subscription starts" —
+    the naive subscribe-after-scan ordering would have exactly that
+    gap.
+- [x] Guarantee: only committed mutations are published — verified
+      directly (a write with an already-canceled context produces no
+      change event) rather than merely implied by the atomic-commit
+      design above.
+- **Tests**: `internal/engine/cdc` (28 cases: codec round-trips
+  including a truncated-payload rejection; key encoding/ordering;
+  `Scan` replay ordering, resume-without-replaying-seen-events,
+  collection filtering, limits, and the committed-only guarantee;
+  retention pruning by age, idempotency, and `ErrCheckpointTooOld`;
+  `Broadcaster` collection filtering, plain unsubscribe, slow-consumer
+  disconnect, recovery before the threshold, and never blocking a
+  publisher; `Follow`'s backlog-then-live ordering, no-duplicate
+  dedup, `ErrCheckpointTooOld`, and double-`Close` safety) plus 5
+  `engine/collection` integration tests (`InsertOne`/`UpdateOne`/
+  `DeleteOne`/`ReplaceOne` each produce the right event shape through
+  the real CRUD path, and a live subscriber actually receives one).
+  All green under `go test -race`, re-run fresh 10x for `cdc`+
+  `collection`+`storage` together given this project's track record of
+  concurrency bugs surfacing only on a fresh run; full repo suite green
+  across 3 fresh full runs.
+- **Real bugs found and fixed this milestone:**
+  1. The first version of `isCheckpointTooOld` flagged *any* resume
+     from a seq below the watermark as too old, including resuming
+     from seq 0 (a brand-new consumer that has never processed
+     anything, which can't have a "gap" relative to its own
+     nonexistent history) and resuming from exactly the newest pruned
+     event's own seq (nothing beyond it is actually missing). Both
+     were caught by test assertions that turned out to encode the
+     wrong expectation once checked against the actual (correct)
+     semantics of "gap" — fixed by only flagging a real unseen-and-now-
+     pruned event between the checkpoint and the watermark.
+- **Known limitations:**
+  - No wire-level `Watch` RPC yet — `internal/protocol/veyra.proto`
+    (Milestone 9) doesn't define it, and `API_AND_SDK_SPEC.md` §1's
+    abbreviated service listing does. `cdc.Broadcaster`/`Follow` are
+    deliberately transport-agnostic so a future `Watch` handler can be
+    built directly on top of them without this package changing; wiring
+    it into the gRPC server and `sdk/go` is tracked as follow-up, not
+    attempted here to keep this milestone's scope at the engine level
+    matching its own checklist bullets.
+  - Retention is age-based only (no size-based policy, though
+    `docs/CDC_AND_REPLICATION.md` §3 mentions one as a possibility);
+    pruning is an explicit call (`PruneOlderThan`), not a background
+    scheduler — a server-level periodic trigger is follow-up wiring,
+    not an engine-level gap.
+  - As with Milestone 6's index maintenance, the change-log write for
+    index-maintained collections still happens in a separate
+    `storage.WriteTxnFunc` call from `indexing.MaintainOnWrite`'s own
+    unique-index writes — the data+event atomicity guarantee is solid,
+    but the already-documented index-vs-data crash window from
+    Milestone 6 is unchanged by this milestone, not newly introduced by
+    it.
 
 ## Milestone 11 — Replication ☐ Not started
 

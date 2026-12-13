@@ -262,11 +262,36 @@ func (s *Storage) write(ctx context.Context, recType wal.RecordType, key, value 
 // docs/TRANSACTIONS_AND_CONCURRENCY.md §3.6 calls the commit
 // protocol's single atomicity point.
 func (s *Storage) WriteTxn(ctx context.Context, ops []wal.TxnOp) (uint64, error) {
+	return s.WriteTxnFunc(ctx, func(uint64) []wal.TxnOp { return ops })
+}
+
+// WriteTxnFunc is WriteTxn, except ops is produced by opsFn, which
+// receives the seq the transaction's WAL begin-record is about to be
+// assigned — before any of ops exists anywhere, which is the earliest
+// point at which that seq is knowable. This lets a caller build a key
+// that embeds that seq, something a fixed-ops-slice WriteTxn cannot
+// support: the seq isn't allocated until the WAL append happens, by
+// which point a plain []wal.TxnOp's keys are already fixed.
+//
+// internal/engine/cdc is the motivating caller: a change-log entry's
+// key is exactly "the seq of the mutation it describes", and it must
+// land in the *same* WriteTxn call as that mutation for
+// docs/CDC_AND_REPLICATION.md §3's guarantee ("a change event exists
+// if and only if its mutation committed") to hold — two separate
+// WriteTxn/Put calls would leave a crash window where the mutation
+// commits but its change event is never appended.
+//
+// Correctness of the peek below relies on s.mu being held for the
+// whole peek-to-append span: every WAL-mutating path (write,
+// WriteTxnFunc) requires s.mu first, so no other call can advance the
+// WAL's nextLSN between the peek and the actual AppendTxn a few lines
+// later — beginSeq always ends up identical to what AppendTxn's
+// TXN_BEGIN record is actually assigned (wal.AppendTxn/appendLocked
+// assigns LSNs strictly sequentially, never skipping one, including
+// across a segment rotation).
+func (s *Storage) WriteTxnFunc(ctx context.Context, opsFn func(beginSeq uint64) []wal.TxnOp) (uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
-	}
-	if len(ops) == 0 {
-		return 0, fmt.Errorf("storage: WriteTxn requires at least one operation")
 	}
 
 	s.mu.Lock()
@@ -277,6 +302,12 @@ func (s *Storage) WriteTxn(ctx context.Context, ops []wal.TxnOp) (uint64, error)
 	}
 	if s.closed {
 		return 0, fmt.Errorf("storage: write on closed storage")
+	}
+
+	beginSeq := s.w.NextLSN()
+	ops := opsFn(beginSeq)
+	if len(ops) == 0 {
+		return 0, fmt.Errorf("storage: WriteTxn requires at least one operation")
 	}
 
 	commitSeq, err := s.w.AppendTxn(ctx, ops)

@@ -4,9 +4,49 @@ import (
 	"context"
 	"fmt"
 
+	"veyra/internal/engine/cdc"
 	"veyra/internal/engine/document"
 	"veyra/internal/engine/indexing"
+	"veyra/internal/engine/wal"
 )
+
+// writeWithChangeEvent atomically commits dataOp (the document's own
+// Put/Delete) together with a durable change-log entry for evt, in
+// one storage.WriteTxnFunc call — docs/CDC_AND_REPLICATION.md §3's "a
+// change event exists if and only if its mutation committed"
+// guarantee, enforced at the WAL level rather than by sequencing two
+// separate writes and hoping nothing crashes in between (the same
+// approach Milestone 8's transaction commit uses for its own
+// multi-key atomicity). Once committed, evt is also published live to
+// any current CDC().Subscribe/Follow callers — see cdc.Broadcaster's
+// doc comment for why that's a best-effort fast path on top of the
+// durable guarantee this method itself provides, not a second source
+// of truth.
+//
+// evt.Seq is set here (overwriting whatever it was) to the seq this
+// write actually landed at — the WAL begin-record's own LSN, not
+// storage's own internal MVCC commit seq for the data key (which is a
+// few LSNs later, the shared commit record for the mutation+event
+// pair together) — see cdc.PreparedEvent.Op's doc comment for why
+// that distinction exists and why it doesn't matter for anything a
+// CDC consumer does (seq only needs to be unique and monotonic, which
+// the begin-record's LSN is, exactly like every other LSN).
+func (c *Collections) writeWithChangeEvent(ctx context.Context, dataOp wal.TxnOp, evt cdc.Event) error {
+	prepared, err := cdc.Prepare(evt)
+	if err != nil {
+		return fmt.Errorf("collection: building change event: %w", err)
+	}
+	var seq uint64
+	if _, err := c.store.WriteTxnFunc(ctx, func(beginSeq uint64) []wal.TxnOp {
+		seq = beginSeq
+		return []wal.TxnOp{dataOp, prepared.Op(beginSeq)}
+	}); err != nil {
+		return err
+	}
+	evt.Seq = seq
+	c.broadcaster.Publish(evt)
+	return nil
+}
 
 // InsertOneResult is returned by InsertOne.
 type InsertOneResult struct {
@@ -71,7 +111,8 @@ func (c *Collections) InsertOne(ctx context.Context, collectionName string, doc 
 	if err != nil {
 		return InsertOneResult{}, fmt.Errorf("collection: encoding document: %w", err)
 	}
-	if err := c.store.Put(ctx, key, encoded); err != nil {
+	evt := cdc.Event{Collection: collectionName, Op: cdc.OpInsert, DocumentID: d.ID(), After: &d, CommitTimestamp: cdc.Now()}
+	if err := c.writeWithChangeEvent(ctx, wal.TxnOp{Type: wal.RecordPut, Key: key, Value: encoded}, evt); err != nil {
 		return InsertOneResult{}, err
 	}
 	return InsertOneResult{InsertedID: d.ID()}, nil
@@ -207,7 +248,8 @@ func (c *Collections) update(ctx context.Context, collectionName string, filter 
 		if err != nil {
 			return result, fmt.Errorf("collection: encoding updated document: %w", err)
 		}
-		if err := c.store.Put(ctx, dataKey(collectionName, updated.ID()), encoded); err != nil {
+		evt := cdc.Event{Collection: collectionName, Op: cdc.OpUpdate, DocumentID: updated.ID(), Before: &d, After: &updated, CommitTimestamp: cdc.Now()}
+		if err := c.writeWithChangeEvent(ctx, wal.TxnOp{Type: wal.RecordPut, Key: dataKey(collectionName, updated.ID()), Value: encoded}, evt); err != nil {
 			return result, err
 		}
 		result.ModifiedCount++
@@ -255,7 +297,8 @@ func (c *Collections) deleteDocs(ctx context.Context, collectionName string, fil
 		if err := indexing.MaintainOnWrite(ctx, c.store, collectionName, &d, nil); err != nil {
 			return result, err
 		}
-		if err := c.store.Delete(ctx, dataKey(collectionName, d.ID())); err != nil {
+		evt := cdc.Event{Collection: collectionName, Op: cdc.OpDelete, DocumentID: d.ID(), Before: &d, CommitTimestamp: cdc.Now()}
+		if err := c.writeWithChangeEvent(ctx, wal.TxnOp{Type: wal.RecordDelete, Key: dataKey(collectionName, d.ID())}, evt); err != nil {
 			return result, err
 		}
 		result.DeletedCount++
@@ -315,7 +358,13 @@ func (c *Collections) ReplaceOne(ctx context.Context, collectionName string, fil
 	if err != nil {
 		return ReplaceOneResult{MatchedCount: 1}, fmt.Errorf("collection: encoding replacement document: %w", err)
 	}
-	if err := c.store.Put(ctx, dataKey(collectionName, newDoc.ID()), encoded); err != nil {
+	// ReplaceOne is published as an "update" event: docs/CDC_AND_REPLICATION.md's
+	// Op values are insert/update/delete, and a full-document replace
+	// (same _id, entirely new body) is exactly an update with both a
+	// before- and after-image present, not a distinct fourth kind of
+	// event a consumer would need to handle differently.
+	evt := cdc.Event{Collection: collectionName, Op: cdc.OpUpdate, DocumentID: newDoc.ID(), Before: &doc, After: &newDoc, CommitTimestamp: cdc.Now()}
+	if err := c.writeWithChangeEvent(ctx, wal.TxnOp{Type: wal.RecordPut, Key: dataKey(collectionName, newDoc.ID()), Value: encoded}, evt); err != nil {
 		return ReplaceOneResult{MatchedCount: 1}, err
 	}
 	return ReplaceOneResult{MatchedCount: 1, ReplacedCount: 1}, nil
