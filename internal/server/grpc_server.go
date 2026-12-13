@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -11,6 +12,8 @@ import (
 
 	"veyra/internal/auth"
 	"veyra/internal/buildinfo"
+	"veyra/internal/engine/collection"
+	"veyra/internal/engine/indexing"
 	"veyra/internal/protocol"
 	"veyra/internal/protocol/veyrapb"
 )
@@ -178,37 +181,63 @@ func translateError(err error) error {
 		return err // already a status error (e.g. from a nested call)
 	}
 	msg := err.Error()
-	switch {
-	case isOneOf(err,
-		"collection: collection not found",
-		"collection: invalid collection name",
-		"indexing: index not found",
-	):
+	switch errorClassOf(err) {
+	case errClassNotFound:
 		return status.Error(codes.NotFound, msg)
-	case isOneOf(err,
-		"collection: collection already exists",
-		"collection: duplicate _id",
-		"indexing: index already exists",
-		"indexing: unique index violation",
-	):
+	case errClassAlreadyExists:
 		return status.Error(codes.AlreadyExists, msg)
-	case isOneOf(err, "indexing: invalid index definition"):
+	case errClassInvalidArgument:
 		return status.Error(codes.InvalidArgument, msg)
-	case ctxErr(err):
-		return status.Error(codes.Canceled, msg)
 	default:
+		if ctxErr(err) {
+			return status.Error(codes.Canceled, msg)
+		}
 		return status.Error(codes.Internal, msg)
 	}
 }
 
-func isOneOf(err error, prefixes ...string) bool {
-	msg := err.Error()
-	for _, p := range prefixes {
-		if len(msg) >= len(p) && msg[:len(p)] == p {
-			return true
-		}
+// errClass is the category translateError/writeAdminErrorFromEngine
+// both map an engine error into, factored out as its own type so the
+// gRPC and admin-HTTP surfaces can never classify the same error
+// differently.
+type errClass int
+
+const (
+	errClassOther errClass = iota
+	errClassNotFound
+	errClassAlreadyExists
+	errClassInvalidArgument
+)
+
+// errorClassOf classifies err by matching it (via errors.Is, which
+// walks %w wrapping) against the engine's actual exported sentinel
+// errors — not by matching err.Error()'s text. A plain string-prefix
+// match (this function's first version) broke the moment an error
+// gained one more layer of %w wrapping than the prefix accounted for:
+// indexing.MaintainOnWrite wraps ErrUniqueViolation as "indexing:
+// writing entry for index %q: %w", so a duplicate-key insert's error
+// no longer *starts with* "indexing: unique index violation" even
+// though errors.Is(err, indexing.ErrUniqueViolation) is still true —
+// found by the admin HTTP API's own duplicate-index test expecting 409
+// and getting 500 instead, which revealed this gRPC path had the
+// identical latent bug (untested here before now: no existing gRPC
+// integration test exercised a unique-index-violation-on-insert).
+func errorClassOf(err error) errClass {
+	switch {
+	case errors.Is(err, collection.ErrCollectionNotFound),
+		errors.Is(err, collection.ErrInvalidCollectionName),
+		errors.Is(err, indexing.ErrIndexNotFound):
+		return errClassNotFound
+	case errors.Is(err, collection.ErrCollectionAlreadyExists),
+		errors.Is(err, collection.ErrDuplicateKey),
+		errors.Is(err, indexing.ErrIndexAlreadyExists),
+		errors.Is(err, indexing.ErrUniqueViolation):
+		return errClassAlreadyExists
+	case errors.Is(err, indexing.ErrInvalidIndexDef):
+		return errClassInvalidArgument
+	default:
+		return errClassOther
 	}
-	return false
 }
 
 func ctxErr(err error) bool {

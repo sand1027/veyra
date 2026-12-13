@@ -439,6 +439,169 @@ func TestAdminAPI_ReplicationStatus_ReportsAConnectedReplica(t *testing.T) {
 	}
 }
 
+func TestAdminAPI_DocumentLifecycle(t *testing.T) {
+	a := newAdminTestApp(t)
+	token := a.token(t, "app", "admin", auth.RoleDBAdmin)
+
+	insertResp := a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/documents", token, `{"name":"Alex","age":30}`)
+	var inserted admin.InsertDocumentResponse
+	if err := json.NewDecoder(insertResp.Body).Decode(&inserted); err != nil {
+		t.Fatalf("decoding insert response: %v", err)
+	}
+	insertResp.Body.Close()
+	if insertResp.StatusCode != http.StatusCreated {
+		t.Fatalf("insert: status = %d, want 201", insertResp.StatusCode)
+	}
+	if inserted.InsertedID == "" {
+		t.Fatal("InsertedID is empty")
+	}
+
+	findResp := a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/find", token, `{"filter":{"_id":"`+inserted.InsertedID+`"}}`)
+	// Decode with UseNumber on this side too: age=30 (a whole number
+	// with no decimal point in the request body) must round-trip as an
+	// integer on the server's own side (verified via document.FromGo's
+	// json.Number handling) — plain json.Unmarshal into interface{}
+	// always produces float64 for ANY JSON number regardless of
+	// whether the server stored it as int64 or float64 internally, so
+	// asserting on that distinction requires UseNumber on the test's
+	// decode too, or it isn't actually testing anything.
+	findDec := json.NewDecoder(findResp.Body)
+	findDec.UseNumber()
+	var found admin.DocumentListResponse
+	if err := findDec.Decode(&found); err != nil {
+		t.Fatalf("decoding find response: %v", err)
+	}
+	findResp.Body.Close()
+	if findResp.StatusCode != http.StatusOK {
+		t.Fatalf("find: status = %d, want 200", findResp.StatusCode)
+	}
+	if len(found.Documents) != 1 || found.Documents[0]["name"] != "Alex" {
+		t.Fatalf("Documents = %v, want one document named Alex", found.Documents)
+	}
+	if age, ok := found.Documents[0]["age"].(json.Number); !ok || age.String() != "30" {
+		t.Errorf("age = %v (%T), want json.Number(\"30\") with no decimal point", found.Documents[0]["age"], found.Documents[0]["age"])
+	}
+
+	updateResp := a.do(t, http.MethodPatch, "/admin/v1/databases/app/collections/users/documents/"+inserted.InsertedID, token, `{"set":{"age":31}}`)
+	var updated admin.UpdateResultResponse
+	if err := json.NewDecoder(updateResp.Body).Decode(&updated); err != nil {
+		t.Fatalf("decoding update response: %v", err)
+	}
+	updateResp.Body.Close()
+	if updateResp.StatusCode != http.StatusOK {
+		t.Fatalf("update: status = %d, want 200", updateResp.StatusCode)
+	}
+	if updated.MatchedCount != 1 || updated.ModifiedCount != 1 {
+		t.Errorf("update result = %+v, want matched=1 modified=1", updated)
+	}
+
+	replaceResp := a.do(t, http.MethodPut, "/admin/v1/databases/app/collections/users/documents/"+inserted.InsertedID, token, `{"name":"Alexandra"}`)
+	var replaced admin.ReplaceResultResponse
+	if err := json.NewDecoder(replaceResp.Body).Decode(&replaced); err != nil {
+		t.Fatalf("decoding replace response: %v", err)
+	}
+	replaceResp.Body.Close()
+	if replaceResp.StatusCode != http.StatusOK {
+		t.Fatalf("replace: status = %d, want 200", replaceResp.StatusCode)
+	}
+	if replaced.MatchedCount != 1 || replaced.ReplacedCount != 1 {
+		t.Errorf("replace result = %+v, want matched=1 replaced=1", replaced)
+	}
+
+	deleteResp := a.do(t, http.MethodDelete, "/admin/v1/databases/app/collections/users/documents/"+inserted.InsertedID, token, "")
+	deleteResp.Body.Close()
+	if deleteResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("delete: status = %d, want 204", deleteResp.StatusCode)
+	}
+
+	findResp2 := a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/find", token, `{"filter":{"_id":"`+inserted.InsertedID+`"}}`)
+	var foundAfterDelete admin.DocumentListResponse
+	json.NewDecoder(findResp2.Body).Decode(&foundAfterDelete)
+	findResp2.Body.Close()
+	if len(foundAfterDelete.Documents) != 0 {
+		t.Errorf("Documents after delete = %v, want none", foundAfterDelete.Documents)
+	}
+}
+
+func TestAdminAPI_UpdateDocument_NotFoundReturns404(t *testing.T) {
+	a := newAdminTestApp(t)
+	token := a.token(t, "app", "admin", auth.RoleDBAdmin)
+	a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/documents", token, `{"name":"Alex"}`).Body.Close()
+
+	resp := a.do(t, http.MethodPatch, "/admin/v1/databases/app/collections/users/documents/does-not-exist", token, `{"set":{"age":1}}`)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestAdminAPI_Find_RespectsSortAndLimit(t *testing.T) {
+	a := newAdminTestApp(t)
+	token := a.token(t, "app", "admin", auth.RoleDBAdmin)
+	for _, name := range []string{"Charlie", "Alice", "Bob"} {
+		a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/documents", token, `{"name":"`+name+`"}`).Body.Close()
+	}
+
+	resp := a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/find", token, `{"filter":{},"sort":[{"field":"name"}],"limit":2}`)
+	var out admin.DocumentListResponse
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if len(out.Documents) != 2 {
+		t.Fatalf("Documents = %v, want exactly 2 (limit)", out.Documents)
+	}
+	if out.Documents[0]["name"] != "Alice" || out.Documents[1]["name"] != "Bob" {
+		t.Errorf("order = [%v %v], want [Alice Bob]", out.Documents[0]["name"], out.Documents[1]["name"])
+	}
+}
+
+func TestAdminAPI_IndexLifecycle(t *testing.T) {
+	a := newAdminTestApp(t)
+	token := a.token(t, "app", "admin", auth.RoleDBAdmin)
+	a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/documents", token, `{"email":"a@example.com"}`).Body.Close()
+
+	createResp := a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/indexes", token, `{"name":"by_email","fields":["email"],"unique":true}`)
+	createResp.Body.Close()
+	if createResp.StatusCode != http.StatusCreated {
+		t.Fatalf("create index: status = %d, want 201", createResp.StatusCode)
+	}
+
+	listResp, body := a.get(t, "/admin/v1/databases/app/indexes", token)
+	if listResp.StatusCode != http.StatusOK {
+		t.Fatalf("list indexes: status = %d, want 200, body=%s", listResp.StatusCode, body)
+	}
+	var out admin.IndexListResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatalf("decoding response: %v", err)
+	}
+	if len(out.Indexes) != 1 || out.Indexes[0].Name != "by_email" || !out.Indexes[0].Unique {
+		t.Fatalf("Indexes = %+v, want one unique index named by_email", out.Indexes)
+	}
+
+	// A duplicate email must now be rejected by the unique index.
+	dupResp := a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/documents", token, `{"email":"a@example.com"}`)
+	dupResp.Body.Close()
+	if dupResp.StatusCode != http.StatusConflict {
+		t.Errorf("duplicate email insert: status = %d, want 409", dupResp.StatusCode)
+	}
+
+	dropResp := a.do(t, http.MethodDelete, "/admin/v1/databases/app/collections/users/indexes/by_email", token, "")
+	dropResp.Body.Close()
+	if dropResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("drop index: status = %d, want 204", dropResp.StatusCode)
+	}
+
+	listResp2, body2 := a.get(t, "/admin/v1/databases/app/indexes", token)
+	listResp2.Body.Close()
+	var out2 admin.IndexListResponse
+	json.Unmarshal(body2, &out2)
+	if len(out2.Indexes) != 0 {
+		t.Errorf("Indexes after drop = %v, want none", out2.Indexes)
+	}
+}
+
 func TestAdminAPI_Config(t *testing.T) {
 	a := newAdminTestApp(t)
 	token := a.token(t, "app", "admin", auth.RoleDBAdmin)

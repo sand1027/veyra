@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	"veyra/internal/auth"
 	"veyra/internal/engine/storage"
@@ -290,6 +292,40 @@ func TestGRPC_IndexManagement_EndToEnd(t *testing.T) {
 	}
 	if len(listResp2.GetIndexes()) != 0 {
 		t.Errorf("ListIndexes() after drop = %+v, want empty", listResp2.GetIndexes())
+	}
+}
+
+// TestGRPC_InsertOne_UniqueIndexViolation_ReturnsAlreadyExists is a
+// regression test: translateError's first version classified errors
+// by string-prefix-matching err.Error(), which broke the moment
+// indexing.MaintainOnWrite wrapped ErrUniqueViolation under one more
+// layer ("indexing: writing entry for index %q: %w") than the prefix
+// accounted for — every unique-index-violation insert silently fell
+// through to a bare Internal instead of AlreadyExists, and nothing
+// caught it because no existing test exercised this exact path.
+func TestGRPC_InsertOne_UniqueIndexViolation_ReturnsAlreadyExists(t *testing.T) {
+	ts := newTestGRPCServer(t)
+	ctx := ts.authenticatedContext(t, "app")
+
+	if _, err := ts.client.CreateIndex(ctx, &veyrapb.CreateIndexRequest{
+		Database: "app", Collection: "users", Name: "by_email", Fields: []string{"email"}, Unique: true,
+	}); err != nil {
+		t.Fatalf("CreateIndex() error: %v", err)
+	}
+	if _, err := ts.client.InsertOne(ctx, &veyrapb.InsertOneRequest{
+		Database: "app", Collection: "users", Document: obj(field("email", strVal("a@example.com"))),
+	}); err != nil {
+		t.Fatalf("InsertOne() #1 error: %v", err)
+	}
+
+	_, err := ts.client.InsertOne(ctx, &veyrapb.InsertOneRequest{
+		Database: "app", Collection: "users", Document: obj(field("email", strVal("a@example.com"))),
+	})
+	if err == nil {
+		t.Fatal("InsertOne() #2 (duplicate email): want error, got nil")
+	}
+	if got := status.Code(err); got != codes.AlreadyExists {
+		t.Errorf("InsertOne() #2 status code = %v, want AlreadyExists", got)
 	}
 }
 

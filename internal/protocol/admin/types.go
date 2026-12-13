@@ -102,6 +102,92 @@ type StorageStatsResponse struct {
 	CollectionCount  int    `json:"collectionCount"`
 }
 
+// --- Document CRUD and index management over HTTP, for the
+// dashboard's Document Explorer, Query Explorer, and Indexes pages —
+// the browser-facing twin of the gRPC data plane's equivalent RPCs
+// (internal/protocol/veyra.proto), added because a browser cannot
+// speak gRPC directly and this project has no cloud control-plane
+// REST proxy in front of it (docs/FRONTEND_DESIGN.md §6 assumes one;
+// this self-hosted-scope implementation extends the admin HTTP API
+// instead — see docs/IMPLEMENTATION_CHECKLIST.md's dashboard-wiring
+// notes). Document shapes here are plain JSON (map[string]interface{}
+// on the Go side), not the wire-protocol's DocumentValue/DocumentObject
+// oneof encoding — the HTTP/JSON transport doesn't need that encoding's
+// int64-vs-float64 precision trick; see FindRequest's doc comment for
+// the one place that distinction still matters.
+
+// SortSpec is one field to sort by, for FindRequest.
+type SortSpec struct {
+	Field      string `json:"field"`
+	Descending bool   `json:"descending"`
+}
+
+// ProjectionSpec shapes which fields a Find response includes.
+type ProjectionSpec struct {
+	Include bool     `json:"include"`
+	Fields  []string `json:"fields"`
+}
+
+// FindRequest is the body of
+// POST /admin/v1/databases/{db}/collections/{name}/find.
+//
+// Filter/sort/projection values are decoded with json.Decoder.UseNumber
+// server-side (not plain float64 decoding) so a whole-number filter
+// value like {"age": 30} is preserved as an int64 through
+// document.FromGo rather than silently becoming a float64 — the same
+// int64-vs-float64 distinction the gRPC wire protocol's DocumentValue
+// oneof exists to preserve, achieved here via json.Number instead of a
+// typed oneof.
+type FindRequest struct {
+	Filter        map[string]interface{} `json:"filter"`
+	Sort          []SortSpec             `json:"sort,omitempty"`
+	Limit         *int                   `json:"limit,omitempty"`
+	Skip          *int                   `json:"skip,omitempty"`
+	Projection    *ProjectionSpec        `json:"projection,omitempty"`
+	ResumeAfterID string                 `json:"resumeAfterId,omitempty"`
+}
+
+// DocumentListResponse is returned by Find/Aggregate.
+type DocumentListResponse struct {
+	Documents []map[string]interface{} `json:"documents"`
+}
+
+// InsertDocumentResponse is returned by a successful document insert.
+type InsertDocumentResponse struct {
+	InsertedID string `json:"insertedId"`
+}
+
+// UpdateDocumentRequest is the body of a document update-by-_id call.
+type UpdateDocumentRequest struct {
+	Set   map[string]interface{} `json:"set"`
+	Unset []string               `json:"unset,omitempty"`
+}
+
+// UpdateResultResponse is returned by a document update.
+type UpdateResultResponse struct {
+	MatchedCount  int `json:"matchedCount"`
+	ModifiedCount int `json:"modifiedCount"`
+}
+
+// ReplaceResultResponse is returned by a document replace.
+type ReplaceResultResponse struct {
+	MatchedCount  int `json:"matchedCount"`
+	ReplacedCount int `json:"replacedCount"`
+}
+
+// DeleteResultResponse is returned by a document delete.
+type DeleteResultResponse struct {
+	DeletedCount int `json:"deletedCount"`
+}
+
+// CreateIndexRequest is the body of
+// POST /admin/v1/databases/{db}/collections/{name}/indexes.
+type CreateIndexRequest struct {
+	Name   string   `json:"name"`
+	Fields []string `json:"fields"`
+	Unique bool     `json:"unique"`
+}
+
 // IndexInfo describes one index, for IndexListResponse.
 type IndexInfo struct {
 	Name       string   `json:"name"`

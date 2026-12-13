@@ -69,6 +69,21 @@ func registerAdminRoutes(mux *http.ServeMux, reg *metrics.Registry, deps adminDe
 	route("GET /admin/v1/databases/{db}/indexes", true, handleAdminIndexes(deps))
 	route("GET /admin/v1/databases/{db}/cdc", true, handleAdminCDCStatus(deps))
 	route("GET /admin/v1/databases/{db}/replication", true, handleAdminReplicationStatus(deps))
+
+	route("POST /admin/v1/databases/{db}/collections/{name}/find", true, handleAdminFindDocuments(deps))
+	route("POST /admin/v1/databases/{db}/collections/{name}/documents", true, handleAdminInsertDocument(deps))
+	route("PATCH /admin/v1/databases/{db}/collections/{name}/documents/{id}", true, handleAdminUpdateDocument(deps))
+	route("PUT /admin/v1/databases/{db}/collections/{name}/documents/{id}", true, handleAdminReplaceDocument(deps))
+	route("DELETE /admin/v1/databases/{db}/collections/{name}/documents/{id}", true, handleAdminDeleteDocument(deps))
+
+	// Index listing stays database-wide (GET /admin/v1/databases/{db}/indexes
+	// above, each entry carrying its own Collection field) since the
+	// dashboard's Indexes page is a top-level nav item showing every
+	// index across the database, not nested under one collection
+	// (docs/FRONTEND_DESIGN.md §2); create/drop are collection-scoped
+	// because an index name is only unique within its own collection.
+	route("POST /admin/v1/databases/{db}/collections/{name}/indexes", true, handleAdminCreateIndex(deps))
+	route("DELETE /admin/v1/databases/{db}/collections/{name}/indexes/{index}", true, handleAdminDropIndex(deps))
 }
 
 // authenticateSession extracts and validates a "Bearer <token>"
@@ -135,25 +150,17 @@ func writeAdminError(w http.ResponseWriter, status int, code, message string) {
 
 // writeAdminErrorFromEngine maps an engine error to an HTTP status the
 // same way translateError maps engine errors to gRPC status codes —
-// deliberately the same classification logic (isOneOf), just a
-// different wire encoding, so the two surfaces can never disagree
-// about what counts as "not found" vs "already exists" vs "invalid."
+// literally the same classifier (errorClassOf, matching via errors.Is
+// against the engine's actual sentinel errors, not err.Error()'s
+// text), so the two surfaces can never disagree about what counts as
+// "not found" vs "already exists" vs "invalid."
 func writeAdminErrorFromEngine(w http.ResponseWriter, err error) {
-	switch {
-	case isOneOf(err,
-		"collection: collection not found",
-		"collection: invalid collection name",
-		"indexing: index not found",
-	):
+	switch errorClassOf(err) {
+	case errClassNotFound:
 		writeAdminError(w, http.StatusNotFound, "not_found", err.Error())
-	case isOneOf(err,
-		"collection: collection already exists",
-		"collection: duplicate _id",
-		"indexing: index already exists",
-		"indexing: unique index violation",
-	):
+	case errClassAlreadyExists:
 		writeAdminError(w, http.StatusConflict, "already_exists", err.Error())
-	case isOneOf(err, "indexing: invalid index definition"):
+	case errClassInvalidArgument:
 		writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	default:
 		writeAdminError(w, http.StatusInternalServerError, "internal", err.Error())
