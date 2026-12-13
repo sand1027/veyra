@@ -337,3 +337,49 @@ service VeyraData {
   rpc TxnUpdateByID(TxnUpdateByIDRequest) returns (TxnUpdateByIDResponse);
   rpc TxnDeleteByID(TxnDeleteByIDRequest) returns (TxnDeleteByIDResponse);
 }
+
+// ---------------------------------------------------------------
+// Replication (node-to-node only — see
+// docs/CDC_AND_REPLICATION.md §9 and docs/API_AND_SDK_SPEC.md §1's
+// "node-to-node only" note on ReplicationStream; sdk/go never calls
+// this service). Physical WAL streaming: a replica sends its last-
+// applied LSN (registration/initial-sync/reconnect are all just this
+// starting from 0 or from wherever the replica previously got to),
+// the primary streams raw WAL records (framing included — see
+// internal/engine/wal.ReadRaw's doc comment on why "raw") from that
+// point forward, and the replica periodically reports its updated
+// position back on the same stream as an acknowledgement/heartbeat.
+// ---------------------------------------------------------------
+
+message WalRecordMsg {
+  uint64 lsn = 1;
+  uint32 type = 2; // wal.RecordType
+  uint64 txn_id = 3;
+  bytes key = 4;
+  bytes value = 5;
+}
+
+message ReplicaPosition {
+  string database = 1;
+  uint64 last_applied_lsn = 2;
+}
+
+message ReplicationHealthMsg {
+  uint64 primary_lsn = 1;
+  uint64 replica_lsn = 2;
+  uint64 lag_lsn = 3;
+}
+
+message ResyncRequiredMsg {}
+
+message ReplicationMessage {
+  oneof payload {
+    WalRecordMsg record = 1;
+    ReplicationHealthMsg health = 2;
+    ResyncRequiredMsg resync_required = 3;
+  }
+}
+
+service VeyraReplication {
+  rpc Replicate(stream ReplicaPosition) returns (stream ReplicationMessage);
+}

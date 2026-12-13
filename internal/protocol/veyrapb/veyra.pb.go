@@ -2920,6 +2920,328 @@ func (x *TxnDeleteByIDResponse) GetFound() bool {
 	return false
 }
 
+type WalRecordMsg struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Lsn           uint64                 `protobuf:"varint,1,opt,name=lsn,proto3" json:"lsn,omitempty"`
+	Type          uint32                 `protobuf:"varint,2,opt,name=type,proto3" json:"type,omitempty"` // wal.RecordType
+	TxnId         uint64                 `protobuf:"varint,3,opt,name=txn_id,json=txnId,proto3" json:"txn_id,omitempty"`
+	Key           []byte                 `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
+	Value         []byte                 `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WalRecordMsg) Reset() {
+	*x = WalRecordMsg{}
+	mi := &file_internal_protocol_veyra_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WalRecordMsg) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WalRecordMsg) ProtoMessage() {}
+
+func (x *WalRecordMsg) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protocol_veyra_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WalRecordMsg.ProtoReflect.Descriptor instead.
+func (*WalRecordMsg) Descriptor() ([]byte, []int) {
+	return file_internal_protocol_veyra_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *WalRecordMsg) GetLsn() uint64 {
+	if x != nil {
+		return x.Lsn
+	}
+	return 0
+}
+
+func (x *WalRecordMsg) GetType() uint32 {
+	if x != nil {
+		return x.Type
+	}
+	return 0
+}
+
+func (x *WalRecordMsg) GetTxnId() uint64 {
+	if x != nil {
+		return x.TxnId
+	}
+	return 0
+}
+
+func (x *WalRecordMsg) GetKey() []byte {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *WalRecordMsg) GetValue() []byte {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
+type ReplicaPosition struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Database       string                 `protobuf:"bytes,1,opt,name=database,proto3" json:"database,omitempty"`
+	LastAppliedLsn uint64                 `protobuf:"varint,2,opt,name=last_applied_lsn,json=lastAppliedLsn,proto3" json:"last_applied_lsn,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ReplicaPosition) Reset() {
+	*x = ReplicaPosition{}
+	mi := &file_internal_protocol_veyra_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicaPosition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicaPosition) ProtoMessage() {}
+
+func (x *ReplicaPosition) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protocol_veyra_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicaPosition.ProtoReflect.Descriptor instead.
+func (*ReplicaPosition) Descriptor() ([]byte, []int) {
+	return file_internal_protocol_veyra_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *ReplicaPosition) GetDatabase() string {
+	if x != nil {
+		return x.Database
+	}
+	return ""
+}
+
+func (x *ReplicaPosition) GetLastAppliedLsn() uint64 {
+	if x != nil {
+		return x.LastAppliedLsn
+	}
+	return 0
+}
+
+type ReplicationHealthMsg struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PrimaryLsn    uint64                 `protobuf:"varint,1,opt,name=primary_lsn,json=primaryLsn,proto3" json:"primary_lsn,omitempty"`
+	ReplicaLsn    uint64                 `protobuf:"varint,2,opt,name=replica_lsn,json=replicaLsn,proto3" json:"replica_lsn,omitempty"`
+	LagLsn        uint64                 `protobuf:"varint,3,opt,name=lag_lsn,json=lagLsn,proto3" json:"lag_lsn,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationHealthMsg) Reset() {
+	*x = ReplicationHealthMsg{}
+	mi := &file_internal_protocol_veyra_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationHealthMsg) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationHealthMsg) ProtoMessage() {}
+
+func (x *ReplicationHealthMsg) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protocol_veyra_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationHealthMsg.ProtoReflect.Descriptor instead.
+func (*ReplicationHealthMsg) Descriptor() ([]byte, []int) {
+	return file_internal_protocol_veyra_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *ReplicationHealthMsg) GetPrimaryLsn() uint64 {
+	if x != nil {
+		return x.PrimaryLsn
+	}
+	return 0
+}
+
+func (x *ReplicationHealthMsg) GetReplicaLsn() uint64 {
+	if x != nil {
+		return x.ReplicaLsn
+	}
+	return 0
+}
+
+func (x *ReplicationHealthMsg) GetLagLsn() uint64 {
+	if x != nil {
+		return x.LagLsn
+	}
+	return 0
+}
+
+type ResyncRequiredMsg struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResyncRequiredMsg) Reset() {
+	*x = ResyncRequiredMsg{}
+	mi := &file_internal_protocol_veyra_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResyncRequiredMsg) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResyncRequiredMsg) ProtoMessage() {}
+
+func (x *ResyncRequiredMsg) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protocol_veyra_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResyncRequiredMsg.ProtoReflect.Descriptor instead.
+func (*ResyncRequiredMsg) Descriptor() ([]byte, []int) {
+	return file_internal_protocol_veyra_proto_rawDescGZIP(), []int{55}
+}
+
+type ReplicationMessage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Payload:
+	//
+	//	*ReplicationMessage_Record
+	//	*ReplicationMessage_Health
+	//	*ReplicationMessage_ResyncRequired
+	Payload       isReplicationMessage_Payload `protobuf_oneof:"payload"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReplicationMessage) Reset() {
+	*x = ReplicationMessage{}
+	mi := &file_internal_protocol_veyra_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReplicationMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReplicationMessage) ProtoMessage() {}
+
+func (x *ReplicationMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_protocol_veyra_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReplicationMessage.ProtoReflect.Descriptor instead.
+func (*ReplicationMessage) Descriptor() ([]byte, []int) {
+	return file_internal_protocol_veyra_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *ReplicationMessage) GetPayload() isReplicationMessage_Payload {
+	if x != nil {
+		return x.Payload
+	}
+	return nil
+}
+
+func (x *ReplicationMessage) GetRecord() *WalRecordMsg {
+	if x != nil {
+		if x, ok := x.Payload.(*ReplicationMessage_Record); ok {
+			return x.Record
+		}
+	}
+	return nil
+}
+
+func (x *ReplicationMessage) GetHealth() *ReplicationHealthMsg {
+	if x != nil {
+		if x, ok := x.Payload.(*ReplicationMessage_Health); ok {
+			return x.Health
+		}
+	}
+	return nil
+}
+
+func (x *ReplicationMessage) GetResyncRequired() *ResyncRequiredMsg {
+	if x != nil {
+		if x, ok := x.Payload.(*ReplicationMessage_ResyncRequired); ok {
+			return x.ResyncRequired
+		}
+	}
+	return nil
+}
+
+type isReplicationMessage_Payload interface {
+	isReplicationMessage_Payload()
+}
+
+type ReplicationMessage_Record struct {
+	Record *WalRecordMsg `protobuf:"bytes,1,opt,name=record,proto3,oneof"`
+}
+
+type ReplicationMessage_Health struct {
+	Health *ReplicationHealthMsg `protobuf:"bytes,2,opt,name=health,proto3,oneof"`
+}
+
+type ReplicationMessage_ResyncRequired struct {
+	ResyncRequired *ResyncRequiredMsg `protobuf:"bytes,3,opt,name=resync_required,json=resyncRequired,proto3,oneof"`
+}
+
+func (*ReplicationMessage_Record) isReplicationMessage_Payload() {}
+
+func (*ReplicationMessage_Health) isReplicationMessage_Payload() {}
+
+func (*ReplicationMessage_ResyncRequired) isReplicationMessage_Payload() {}
+
 var File_internal_protocol_veyra_proto protoreflect.FileDescriptor
 
 const file_internal_protocol_veyra_proto_rawDesc = "" +
@@ -3148,7 +3470,28 @@ const file_internal_protocol_veyra_proto_rawDesc = "" +
 	"collection\x12\x0e\n" +
 	"\x02id\x18\x03 \x01(\tR\x02id\"-\n" +
 	"\x15TxnDeleteByIDResponse\x12\x14\n" +
-	"\x05found\x18\x01 \x01(\bR\x05found2\xf3\x0e\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\"s\n" +
+	"\fWalRecordMsg\x12\x10\n" +
+	"\x03lsn\x18\x01 \x01(\x04R\x03lsn\x12\x12\n" +
+	"\x04type\x18\x02 \x01(\rR\x04type\x12\x15\n" +
+	"\x06txn_id\x18\x03 \x01(\x04R\x05txnId\x12\x10\n" +
+	"\x03key\x18\x04 \x01(\fR\x03key\x12\x14\n" +
+	"\x05value\x18\x05 \x01(\fR\x05value\"W\n" +
+	"\x0fReplicaPosition\x12\x1a\n" +
+	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12(\n" +
+	"\x10last_applied_lsn\x18\x02 \x01(\x04R\x0elastAppliedLsn\"q\n" +
+	"\x14ReplicationHealthMsg\x12\x1f\n" +
+	"\vprimary_lsn\x18\x01 \x01(\x04R\n" +
+	"primaryLsn\x12\x1f\n" +
+	"\vreplica_lsn\x18\x02 \x01(\x04R\n" +
+	"replicaLsn\x12\x17\n" +
+	"\alag_lsn\x18\x03 \x01(\x04R\x06lagLsn\"\x13\n" +
+	"\x11ResyncRequiredMsg\"\xd3\x01\n" +
+	"\x12ReplicationMessage\x120\n" +
+	"\x06record\x18\x01 \x01(\v2\x16.veyra.v1.WalRecordMsgH\x00R\x06record\x128\n" +
+	"\x06health\x18\x02 \x01(\v2\x1e.veyra.v1.ReplicationHealthMsgH\x00R\x06health\x12F\n" +
+	"\x0fresync_required\x18\x03 \x01(\v2\x1b.veyra.v1.ResyncRequiredMsgH\x00R\x0eresyncRequiredB\t\n" +
+	"\apayload2\xf3\x0e\n" +
 	"\tVeyraData\x12D\n" +
 	"\tHandshake\x12\x1a.veyra.v1.HandshakeRequest\x1a\x1b.veyra.v1.HandshakeResponse\x12M\n" +
 	"\fAuthenticate\x12\x1d.veyra.v1.AuthenticateRequest\x1a\x1e.veyra.v1.AuthenticateResponse\x12Y\n" +
@@ -3178,7 +3521,9 @@ const file_internal_protocol_veyra_proto_rawDesc = "" +
 	"\fTxnInsertOne\x12\x1d.veyra.v1.TxnInsertOneRequest\x1a\x1e.veyra.v1.TxnInsertOneResponse\x12J\n" +
 	"\vTxnFindByID\x12\x1c.veyra.v1.TxnFindByIDRequest\x1a\x1d.veyra.v1.TxnFindByIDResponse\x12P\n" +
 	"\rTxnUpdateByID\x12\x1e.veyra.v1.TxnUpdateByIDRequest\x1a\x1f.veyra.v1.TxnUpdateByIDResponse\x12P\n" +
-	"\rTxnDeleteByID\x12\x1e.veyra.v1.TxnDeleteByIDRequest\x1a\x1f.veyra.v1.TxnDeleteByIDResponseB!Z\x1fveyra/internal/protocol/veyrapbb\x06proto3"
+	"\rTxnDeleteByID\x12\x1e.veyra.v1.TxnDeleteByIDRequest\x1a\x1f.veyra.v1.TxnDeleteByIDResponse2\\\n" +
+	"\x10VeyraReplication\x12H\n" +
+	"\tReplicate\x12\x19.veyra.v1.ReplicaPosition\x1a\x1c.veyra.v1.ReplicationMessage(\x010\x01B!Z\x1fveyra/internal/protocol/veyrapbb\x06proto3"
 
 var (
 	file_internal_protocol_veyra_proto_rawDescOnce sync.Once
@@ -3192,7 +3537,7 @@ func file_internal_protocol_veyra_proto_rawDescGZIP() []byte {
 	return file_internal_protocol_veyra_proto_rawDescData
 }
 
-var file_internal_protocol_veyra_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
+var file_internal_protocol_veyra_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
 var file_internal_protocol_veyra_proto_goTypes = []any{
 	(*DocumentValue)(nil),             // 0: veyra.v1.DocumentValue
 	(*DocumentArray)(nil),             // 1: veyra.v1.DocumentArray
@@ -3246,7 +3591,12 @@ var file_internal_protocol_veyra_proto_goTypes = []any{
 	(*TxnUpdateByIDResponse)(nil),     // 49: veyra.v1.TxnUpdateByIDResponse
 	(*TxnDeleteByIDRequest)(nil),      // 50: veyra.v1.TxnDeleteByIDRequest
 	(*TxnDeleteByIDResponse)(nil),     // 51: veyra.v1.TxnDeleteByIDResponse
-	nil,                               // 52: veyra.v1.InsertManyResponse.ErrorsEntry
+	(*WalRecordMsg)(nil),              // 52: veyra.v1.WalRecordMsg
+	(*ReplicaPosition)(nil),           // 53: veyra.v1.ReplicaPosition
+	(*ReplicationHealthMsg)(nil),      // 54: veyra.v1.ReplicationHealthMsg
+	(*ResyncRequiredMsg)(nil),         // 55: veyra.v1.ResyncRequiredMsg
+	(*ReplicationMessage)(nil),        // 56: veyra.v1.ReplicationMessage
+	nil,                               // 57: veyra.v1.InsertManyResponse.ErrorsEntry
 }
 var file_internal_protocol_veyra_proto_depIdxs = []int32{
 	1,  // 0: veyra.v1.DocumentValue.array_value:type_name -> veyra.v1.DocumentArray
@@ -3259,7 +3609,7 @@ var file_internal_protocol_veyra_proto_depIdxs = []int32{
 	5,  // 7: veyra.v1.QuerySpec.projection:type_name -> veyra.v1.ProjectionSpec
 	3,  // 8: veyra.v1.InsertOneRequest.document:type_name -> veyra.v1.DocumentObject
 	3,  // 9: veyra.v1.InsertManyRequest.documents:type_name -> veyra.v1.DocumentObject
-	52, // 10: veyra.v1.InsertManyResponse.errors:type_name -> veyra.v1.InsertManyResponse.ErrorsEntry
+	57, // 10: veyra.v1.InsertManyResponse.errors:type_name -> veyra.v1.InsertManyResponse.ErrorsEntry
 	6,  // 11: veyra.v1.FindRequest.query:type_name -> veyra.v1.QuerySpec
 	3,  // 12: veyra.v1.UpdateRequest.filter:type_name -> veyra.v1.DocumentObject
 	3,  // 13: veyra.v1.UpdateRequest.set:type_name -> veyra.v1.DocumentObject
@@ -3272,61 +3622,66 @@ var file_internal_protocol_veyra_proto_depIdxs = []int32{
 	3,  // 20: veyra.v1.TxnInsertOneRequest.document:type_name -> veyra.v1.DocumentObject
 	3,  // 21: veyra.v1.TxnFindByIDResponse.document:type_name -> veyra.v1.DocumentObject
 	3,  // 22: veyra.v1.TxnUpdateByIDRequest.set:type_name -> veyra.v1.DocumentObject
-	7,  // 23: veyra.v1.VeyraData.Handshake:input_type -> veyra.v1.HandshakeRequest
-	9,  // 24: veyra.v1.VeyraData.Authenticate:input_type -> veyra.v1.AuthenticateRequest
-	11, // 25: veyra.v1.VeyraData.CreateCollection:input_type -> veyra.v1.CreateCollectionRequest
-	13, // 26: veyra.v1.VeyraData.DropCollection:input_type -> veyra.v1.DropCollectionRequest
-	15, // 27: veyra.v1.VeyraData.ListCollections:input_type -> veyra.v1.ListCollectionsRequest
-	17, // 28: veyra.v1.VeyraData.InsertOne:input_type -> veyra.v1.InsertOneRequest
-	19, // 29: veyra.v1.VeyraData.InsertMany:input_type -> veyra.v1.InsertManyRequest
-	21, // 30: veyra.v1.VeyraData.Find:input_type -> veyra.v1.FindRequest
-	22, // 31: veyra.v1.VeyraData.UpdateOne:input_type -> veyra.v1.UpdateRequest
-	22, // 32: veyra.v1.VeyraData.UpdateMany:input_type -> veyra.v1.UpdateRequest
-	24, // 33: veyra.v1.VeyraData.DeleteOne:input_type -> veyra.v1.DeleteRequest
-	24, // 34: veyra.v1.VeyraData.DeleteMany:input_type -> veyra.v1.DeleteRequest
-	26, // 35: veyra.v1.VeyraData.ReplaceOne:input_type -> veyra.v1.ReplaceOneRequest
-	28, // 36: veyra.v1.VeyraData.Aggregate:input_type -> veyra.v1.AggregateRequest
-	29, // 37: veyra.v1.VeyraData.Explain:input_type -> veyra.v1.ExplainRequest
-	31, // 38: veyra.v1.VeyraData.CreateIndex:input_type -> veyra.v1.CreateIndexRequest
-	33, // 39: veyra.v1.VeyraData.DropIndex:input_type -> veyra.v1.DropIndexRequest
-	36, // 40: veyra.v1.VeyraData.ListIndexes:input_type -> veyra.v1.ListIndexesRequest
-	38, // 41: veyra.v1.VeyraData.BeginTransaction:input_type -> veyra.v1.BeginTransactionRequest
-	40, // 42: veyra.v1.VeyraData.CommitTransaction:input_type -> veyra.v1.CommitTransactionRequest
-	42, // 43: veyra.v1.VeyraData.AbortTransaction:input_type -> veyra.v1.AbortTransactionRequest
-	44, // 44: veyra.v1.VeyraData.TxnInsertOne:input_type -> veyra.v1.TxnInsertOneRequest
-	46, // 45: veyra.v1.VeyraData.TxnFindByID:input_type -> veyra.v1.TxnFindByIDRequest
-	48, // 46: veyra.v1.VeyraData.TxnUpdateByID:input_type -> veyra.v1.TxnUpdateByIDRequest
-	50, // 47: veyra.v1.VeyraData.TxnDeleteByID:input_type -> veyra.v1.TxnDeleteByIDRequest
-	8,  // 48: veyra.v1.VeyraData.Handshake:output_type -> veyra.v1.HandshakeResponse
-	10, // 49: veyra.v1.VeyraData.Authenticate:output_type -> veyra.v1.AuthenticateResponse
-	12, // 50: veyra.v1.VeyraData.CreateCollection:output_type -> veyra.v1.CreateCollectionResponse
-	14, // 51: veyra.v1.VeyraData.DropCollection:output_type -> veyra.v1.DropCollectionResponse
-	16, // 52: veyra.v1.VeyraData.ListCollections:output_type -> veyra.v1.ListCollectionsResponse
-	18, // 53: veyra.v1.VeyraData.InsertOne:output_type -> veyra.v1.InsertOneResponse
-	20, // 54: veyra.v1.VeyraData.InsertMany:output_type -> veyra.v1.InsertManyResponse
-	3,  // 55: veyra.v1.VeyraData.Find:output_type -> veyra.v1.DocumentObject
-	23, // 56: veyra.v1.VeyraData.UpdateOne:output_type -> veyra.v1.UpdateResponse
-	23, // 57: veyra.v1.VeyraData.UpdateMany:output_type -> veyra.v1.UpdateResponse
-	25, // 58: veyra.v1.VeyraData.DeleteOne:output_type -> veyra.v1.DeleteResponse
-	25, // 59: veyra.v1.VeyraData.DeleteMany:output_type -> veyra.v1.DeleteResponse
-	27, // 60: veyra.v1.VeyraData.ReplaceOne:output_type -> veyra.v1.ReplaceOneResponse
-	3,  // 61: veyra.v1.VeyraData.Aggregate:output_type -> veyra.v1.DocumentObject
-	30, // 62: veyra.v1.VeyraData.Explain:output_type -> veyra.v1.ExplainResponse
-	32, // 63: veyra.v1.VeyraData.CreateIndex:output_type -> veyra.v1.CreateIndexResponse
-	34, // 64: veyra.v1.VeyraData.DropIndex:output_type -> veyra.v1.DropIndexResponse
-	37, // 65: veyra.v1.VeyraData.ListIndexes:output_type -> veyra.v1.ListIndexesResponse
-	39, // 66: veyra.v1.VeyraData.BeginTransaction:output_type -> veyra.v1.BeginTransactionResponse
-	41, // 67: veyra.v1.VeyraData.CommitTransaction:output_type -> veyra.v1.CommitTransactionResponse
-	43, // 68: veyra.v1.VeyraData.AbortTransaction:output_type -> veyra.v1.AbortTransactionResponse
-	45, // 69: veyra.v1.VeyraData.TxnInsertOne:output_type -> veyra.v1.TxnInsertOneResponse
-	47, // 70: veyra.v1.VeyraData.TxnFindByID:output_type -> veyra.v1.TxnFindByIDResponse
-	49, // 71: veyra.v1.VeyraData.TxnUpdateByID:output_type -> veyra.v1.TxnUpdateByIDResponse
-	51, // 72: veyra.v1.VeyraData.TxnDeleteByID:output_type -> veyra.v1.TxnDeleteByIDResponse
-	48, // [48:73] is the sub-list for method output_type
-	23, // [23:48] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	52, // 23: veyra.v1.ReplicationMessage.record:type_name -> veyra.v1.WalRecordMsg
+	54, // 24: veyra.v1.ReplicationMessage.health:type_name -> veyra.v1.ReplicationHealthMsg
+	55, // 25: veyra.v1.ReplicationMessage.resync_required:type_name -> veyra.v1.ResyncRequiredMsg
+	7,  // 26: veyra.v1.VeyraData.Handshake:input_type -> veyra.v1.HandshakeRequest
+	9,  // 27: veyra.v1.VeyraData.Authenticate:input_type -> veyra.v1.AuthenticateRequest
+	11, // 28: veyra.v1.VeyraData.CreateCollection:input_type -> veyra.v1.CreateCollectionRequest
+	13, // 29: veyra.v1.VeyraData.DropCollection:input_type -> veyra.v1.DropCollectionRequest
+	15, // 30: veyra.v1.VeyraData.ListCollections:input_type -> veyra.v1.ListCollectionsRequest
+	17, // 31: veyra.v1.VeyraData.InsertOne:input_type -> veyra.v1.InsertOneRequest
+	19, // 32: veyra.v1.VeyraData.InsertMany:input_type -> veyra.v1.InsertManyRequest
+	21, // 33: veyra.v1.VeyraData.Find:input_type -> veyra.v1.FindRequest
+	22, // 34: veyra.v1.VeyraData.UpdateOne:input_type -> veyra.v1.UpdateRequest
+	22, // 35: veyra.v1.VeyraData.UpdateMany:input_type -> veyra.v1.UpdateRequest
+	24, // 36: veyra.v1.VeyraData.DeleteOne:input_type -> veyra.v1.DeleteRequest
+	24, // 37: veyra.v1.VeyraData.DeleteMany:input_type -> veyra.v1.DeleteRequest
+	26, // 38: veyra.v1.VeyraData.ReplaceOne:input_type -> veyra.v1.ReplaceOneRequest
+	28, // 39: veyra.v1.VeyraData.Aggregate:input_type -> veyra.v1.AggregateRequest
+	29, // 40: veyra.v1.VeyraData.Explain:input_type -> veyra.v1.ExplainRequest
+	31, // 41: veyra.v1.VeyraData.CreateIndex:input_type -> veyra.v1.CreateIndexRequest
+	33, // 42: veyra.v1.VeyraData.DropIndex:input_type -> veyra.v1.DropIndexRequest
+	36, // 43: veyra.v1.VeyraData.ListIndexes:input_type -> veyra.v1.ListIndexesRequest
+	38, // 44: veyra.v1.VeyraData.BeginTransaction:input_type -> veyra.v1.BeginTransactionRequest
+	40, // 45: veyra.v1.VeyraData.CommitTransaction:input_type -> veyra.v1.CommitTransactionRequest
+	42, // 46: veyra.v1.VeyraData.AbortTransaction:input_type -> veyra.v1.AbortTransactionRequest
+	44, // 47: veyra.v1.VeyraData.TxnInsertOne:input_type -> veyra.v1.TxnInsertOneRequest
+	46, // 48: veyra.v1.VeyraData.TxnFindByID:input_type -> veyra.v1.TxnFindByIDRequest
+	48, // 49: veyra.v1.VeyraData.TxnUpdateByID:input_type -> veyra.v1.TxnUpdateByIDRequest
+	50, // 50: veyra.v1.VeyraData.TxnDeleteByID:input_type -> veyra.v1.TxnDeleteByIDRequest
+	53, // 51: veyra.v1.VeyraReplication.Replicate:input_type -> veyra.v1.ReplicaPosition
+	8,  // 52: veyra.v1.VeyraData.Handshake:output_type -> veyra.v1.HandshakeResponse
+	10, // 53: veyra.v1.VeyraData.Authenticate:output_type -> veyra.v1.AuthenticateResponse
+	12, // 54: veyra.v1.VeyraData.CreateCollection:output_type -> veyra.v1.CreateCollectionResponse
+	14, // 55: veyra.v1.VeyraData.DropCollection:output_type -> veyra.v1.DropCollectionResponse
+	16, // 56: veyra.v1.VeyraData.ListCollections:output_type -> veyra.v1.ListCollectionsResponse
+	18, // 57: veyra.v1.VeyraData.InsertOne:output_type -> veyra.v1.InsertOneResponse
+	20, // 58: veyra.v1.VeyraData.InsertMany:output_type -> veyra.v1.InsertManyResponse
+	3,  // 59: veyra.v1.VeyraData.Find:output_type -> veyra.v1.DocumentObject
+	23, // 60: veyra.v1.VeyraData.UpdateOne:output_type -> veyra.v1.UpdateResponse
+	23, // 61: veyra.v1.VeyraData.UpdateMany:output_type -> veyra.v1.UpdateResponse
+	25, // 62: veyra.v1.VeyraData.DeleteOne:output_type -> veyra.v1.DeleteResponse
+	25, // 63: veyra.v1.VeyraData.DeleteMany:output_type -> veyra.v1.DeleteResponse
+	27, // 64: veyra.v1.VeyraData.ReplaceOne:output_type -> veyra.v1.ReplaceOneResponse
+	3,  // 65: veyra.v1.VeyraData.Aggregate:output_type -> veyra.v1.DocumentObject
+	30, // 66: veyra.v1.VeyraData.Explain:output_type -> veyra.v1.ExplainResponse
+	32, // 67: veyra.v1.VeyraData.CreateIndex:output_type -> veyra.v1.CreateIndexResponse
+	34, // 68: veyra.v1.VeyraData.DropIndex:output_type -> veyra.v1.DropIndexResponse
+	37, // 69: veyra.v1.VeyraData.ListIndexes:output_type -> veyra.v1.ListIndexesResponse
+	39, // 70: veyra.v1.VeyraData.BeginTransaction:output_type -> veyra.v1.BeginTransactionResponse
+	41, // 71: veyra.v1.VeyraData.CommitTransaction:output_type -> veyra.v1.CommitTransactionResponse
+	43, // 72: veyra.v1.VeyraData.AbortTransaction:output_type -> veyra.v1.AbortTransactionResponse
+	45, // 73: veyra.v1.VeyraData.TxnInsertOne:output_type -> veyra.v1.TxnInsertOneResponse
+	47, // 74: veyra.v1.VeyraData.TxnFindByID:output_type -> veyra.v1.TxnFindByIDResponse
+	49, // 75: veyra.v1.VeyraData.TxnUpdateByID:output_type -> veyra.v1.TxnUpdateByIDResponse
+	51, // 76: veyra.v1.VeyraData.TxnDeleteByID:output_type -> veyra.v1.TxnDeleteByIDResponse
+	56, // 77: veyra.v1.VeyraReplication.Replicate:output_type -> veyra.v1.ReplicationMessage
+	52, // [52:78] is the sub-list for method output_type
+	26, // [26:52] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_internal_protocol_veyra_proto_init() }
@@ -3344,15 +3699,20 @@ func file_internal_protocol_veyra_proto_init() {
 		(*DocumentValue_ObjectValue)(nil),
 	}
 	file_internal_protocol_veyra_proto_msgTypes[6].OneofWrappers = []any{}
+	file_internal_protocol_veyra_proto_msgTypes[56].OneofWrappers = []any{
+		(*ReplicationMessage_Record)(nil),
+		(*ReplicationMessage_Health)(nil),
+		(*ReplicationMessage_ResyncRequired)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_protocol_veyra_proto_rawDesc), len(file_internal_protocol_veyra_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   53,
+			NumMessages:   58,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_internal_protocol_veyra_proto_goTypes,
 		DependencyIndexes: file_internal_protocol_veyra_proto_depIdxs,

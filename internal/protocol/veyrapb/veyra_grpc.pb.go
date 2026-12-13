@@ -1043,3 +1043,99 @@ var VeyraData_ServiceDesc = grpc.ServiceDesc{
 	},
 	Metadata: "internal/protocol/veyra.proto",
 }
+
+const (
+	VeyraReplication_Replicate_FullMethodName = "/veyra.v1.VeyraReplication/Replicate"
+)
+
+// VeyraReplicationClient is the client API for VeyraReplication service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+type VeyraReplicationClient interface {
+	Replicate(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ReplicaPosition, ReplicationMessage], error)
+}
+
+type veyraReplicationClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewVeyraReplicationClient(cc grpc.ClientConnInterface) VeyraReplicationClient {
+	return &veyraReplicationClient{cc}
+}
+
+func (c *veyraReplicationClient) Replicate(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ReplicaPosition, ReplicationMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &VeyraReplication_ServiceDesc.Streams[0], VeyraReplication_Replicate_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ReplicaPosition, ReplicationMessage]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type VeyraReplication_ReplicateClient = grpc.BidiStreamingClient[ReplicaPosition, ReplicationMessage]
+
+// VeyraReplicationServer is the server API for VeyraReplication service.
+// All implementations must embed UnimplementedVeyraReplicationServer
+// for forward compatibility.
+type VeyraReplicationServer interface {
+	Replicate(grpc.BidiStreamingServer[ReplicaPosition, ReplicationMessage]) error
+	mustEmbedUnimplementedVeyraReplicationServer()
+}
+
+// UnimplementedVeyraReplicationServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedVeyraReplicationServer struct{}
+
+func (UnimplementedVeyraReplicationServer) Replicate(grpc.BidiStreamingServer[ReplicaPosition, ReplicationMessage]) error {
+	return status.Error(codes.Unimplemented, "method Replicate not implemented")
+}
+func (UnimplementedVeyraReplicationServer) mustEmbedUnimplementedVeyraReplicationServer() {}
+func (UnimplementedVeyraReplicationServer) testEmbeddedByValue()                          {}
+
+// UnsafeVeyraReplicationServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to VeyraReplicationServer will
+// result in compilation errors.
+type UnsafeVeyraReplicationServer interface {
+	mustEmbedUnimplementedVeyraReplicationServer()
+}
+
+func RegisterVeyraReplicationServer(s grpc.ServiceRegistrar, srv VeyraReplicationServer) {
+	// If the following call panics, it indicates UnimplementedVeyraReplicationServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&VeyraReplication_ServiceDesc, srv)
+}
+
+func _VeyraReplication_Replicate_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(VeyraReplicationServer).Replicate(&grpc.GenericServerStream[ReplicaPosition, ReplicationMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type VeyraReplication_ReplicateServer = grpc.BidiStreamingServer[ReplicaPosition, ReplicationMessage]
+
+// VeyraReplication_ServiceDesc is the grpc.ServiceDesc for VeyraReplication service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var VeyraReplication_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "veyra.v1.VeyraReplication",
+	HandlerType: (*VeyraReplicationServer)(nil),
+	Methods:     []grpc.MethodDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Replicate",
+			Handler:       _VeyraReplication_Replicate_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+	},
+	Metadata: "internal/protocol/veyra.proto",
+}

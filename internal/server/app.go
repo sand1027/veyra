@@ -46,6 +46,7 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 
 	dbs := NewDatabaseSet(cfg.DataDir, storage.Options{})
 	grpcDataServer := NewGRPCServer(dbs, logger)
+	grpcReplicationServer := NewGRPCReplicationServer(dbs, grpcDataServer.Sessions(), logger)
 	conns := &connectionTracker{}
 
 	grpcSrv := grpc.NewServer(
@@ -53,6 +54,7 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 		grpc.ChainStreamInterceptor(conns.streamInterceptor),
 	)
 	veyrapb.RegisterVeyraDataServer(grpcSrv, grpcDataServer)
+	veyrapb.RegisterVeyraReplicationServer(grpcSrv, grpcReplicationServer)
 
 	return &App{
 		cfg:     cfg,

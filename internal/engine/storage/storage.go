@@ -67,6 +67,14 @@ type Storage struct {
 	memThresh   int64
 	l0Threshold int
 
+	// applier buffers not-yet-committed transactional ops arriving via
+	// ApplyReplicatedRecord, exactly like wal.Replay's own (separate,
+	// ephemeral) Applier does during Open's crash recovery — see
+	// ApplyReplicatedRecord's doc comment. Only ever used by a replica
+	// role; a Storage never driving replication simply never calls
+	// ApplyReplicatedRecord, and this stays empty.
+	applier *wal.Applier
+
 	closed     bool
 	compacting bool // guards against spawning overlapping full-merge compactions
 	flushWG    sync.WaitGroup
@@ -152,6 +160,7 @@ func Open(ctx context.Context, dir string, opts Options) (*Storage, error) {
 		nextFileID:  maxFileID + 1,
 		memThresh:   opts.MemtableThreshold,
 		l0Threshold: opts.L0CompactionThreshold,
+		applier:     wal.NewApplier(),
 	}
 	s.cond = sync.NewCond(&s.mu)
 	return s, nil
@@ -328,6 +337,73 @@ func (s *Storage) WriteTxnFunc(ctx context.Context, opsFn func(beginSeq uint64) 
 		s.triggerFlushLocked()
 	}
 	return commitSeq, nil
+}
+
+// ReadWALFrom returns every raw WAL record (any RecordType, including
+// transaction framing) with LSN > afterLSN that this Storage has
+// durably written — the primitive a replication primary streams to a
+// replica. See wal.ReadRaw's doc comment for why this is "raw" rather
+// than the commit-collapsed view wal.Replay gives: a replica must
+// reproduce the primary's WAL byte-for-byte, not just an
+// equivalent-looking set of applied mutations.
+func (s *Storage) ReadWALFrom(ctx context.Context, afterLSN uint64) ([]wal.Record, error) {
+	return wal.ReadRaw(ctx, s.walDir, afterLSN)
+}
+
+// ApplyReplicatedRecord durably applies rec — a raw WAL record
+// received from a replication primary, preserving its exact LSN — to
+// this Storage's own WAL and memtable, as the replica side of physical
+// WAL replication (docs/CDC_AND_REPLICATION.md §9.1). rec.LSN must be
+// exactly the next LSN this Storage's WAL expects; wal.WAL.AppendRaw
+// enforces that and returns an error otherwise, which the caller
+// (internal/engine/replication) treats as "this connection is out of
+// sync, resync from scratch" rather than retrying.
+//
+// Transaction framing (TXN_BEGIN/COMMIT/ABORT) is durably appended but
+// produces no direct memtable mutation by itself; a transactional
+// Put/Delete is buffered until its TXN_COMMIT arrives, then applied
+// under that commit's LSN — governed by s.applier (a wal.Applier),
+// the exact same state machine wal.Replay uses for crash recovery, so
+// a replica's logic can never silently drift from the primary's own
+// recovery semantics. A transaction left incomplete by a replica
+// process restart mid-stream self-heals correctly without any special
+// case here: wal.Open's own LSN-continuity scan (independent of
+// transaction completion) sets nextLSN past whatever was durably
+// fsynced regardless of commit status, so replication resumes from
+// exactly the point needed to complete (or never complete, if the
+// primary itself aborted it) that transaction.
+func (s *Storage) ApplyReplicatedRecord(ctx context.Context, rec wal.Record) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for !s.closed && s.immutable != nil && s.mem.ApproximateSize() >= s.memThresh {
+		s.cond.Wait()
+	}
+	if s.closed {
+		return fmt.Errorf("storage: write on closed storage")
+	}
+
+	if err := s.w.AppendRaw(ctx, rec); err != nil {
+		return fmt.Errorf("storage: WAL AppendRaw: %w", err)
+	}
+
+	for _, applied := range s.applier.Feed(rec) {
+		switch applied.Type {
+		case wal.RecordPut:
+			s.mem.Put(applied.Key, applied.Value, applied.LSN)
+		case wal.RecordDelete:
+			s.mem.Delete(applied.Key, applied.LSN)
+		}
+	}
+
+	if s.immutable == nil && s.mem.ApproximateSize() >= s.memThresh {
+		s.triggerFlushLocked()
+	}
+	return nil
 }
 
 // Entry mirrors memtable.Entry for callers outside the engine package.

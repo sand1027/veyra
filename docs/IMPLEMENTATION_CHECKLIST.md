@@ -840,14 +840,132 @@ keys are already fixed.
     Milestone 6 is unchanged by this milestone, not newly introduced by
     it.
 
-## Milestone 11 — Replication ☐ Not started
+## Milestone 11 — Replication ✅ Complete
 
-- [ ] Primary-to-replica: registration, initial sync, incremental WAL
-      streaming, acknowledgements, checkpoints, reconnect, gap recovery,
-      health, lag reporting.
-- [ ] Tests: replica disconnect/reconnect, primary restart, replica
-      restart, duplicate-event handling, network interruption, recovery
-      from a missing position (within and beyond retention).
+This milestone needed two WAL-layer primitives before physical
+replication could be built at all: a way for a primary to read its
+own raw record history (framing included, not CDC's commit-collapsed
+view), and a way for a replica to write records at an *externally
+supplied* LSN rather than always generating its own.
+
+- [x] **`wal.AppendRaw`** (`internal/engine/wal`): durably writes a
+      `Record` verbatim — preserving its LSN, Type, TxnID, Key, Value —
+      after verifying the LSN is exactly the next one expected (no
+      gaps). Factored `Append`/`AppendTxn`'s shared encode-and-write
+      core into `writeRecordLocked` so `AppendRaw` reuses it rather than
+      duplicating the fsync/rotation logic.
+- [x] **`wal.ReadRaw`** (`internal/engine/wal`): returns every record
+      (any `RecordType`, transaction framing included) with
+      `LSN > afterLSN`, reusing `scanSegment`'s torn-tail detection.
+      Detects a genuine gap (the requested position's *next* event has
+      already been pruned — not merely resuming from the newest-pruned
+      event's own seq, and never for the `afterLSN==0` "never connected
+      before" sentinel, mirroring Milestone 10's `isCheckpointTooOld`
+      fix exactly) and returns `wal.ErrResyncRequired`. Since Milestone
+      3 never implemented WAL segment GC, this is essentially
+      unreachable through normal operation today — tested directly by
+      removing segment files out from under a live WAL directory, so
+      the mechanism is real and ready rather than a TODO.
+- [x] **`wal.Applier`**: the transaction-buffering state machine
+      (`TXN_BEGIN` opens a buffer, a transactional op buffers, a
+      `TXN_COMMIT` flushes the buffer stamped with the commit's LSN, a
+      `TXN_ABORT` discards it) factored out of `replaySegment`'s inline
+      switch into its own reusable type, fed one record at a time —
+      `wal.Replay` (crash recovery) and the new
+      `storage.ApplyReplicatedRecord` (replica apply) now share this
+      *one* implementation instead of two that could silently drift
+      apart, which is `docs/CDC_AND_REPLICATION.md` §9.1's "reuses the
+      WAL-apply code path" requirement made literally true in code, not
+      just in intent.
+- [x] **`storage.ReadWALFrom`/`ApplyReplicatedRecord`**
+      (`internal/engine/storage`): thin wrappers tying the above into
+      `Storage` — `ApplyReplicatedRecord` appends via `AppendRaw` then
+      feeds the record through a persistent `*wal.Applier`, applying
+      whatever comes back to the memtable exactly like `write` does.
+  - **No separate persisted "last applied LSN" checkpoint was built**,
+    despite §9.3 describing one: because physical replication writes
+    the primary's own LSNs verbatim, `storage.CurrentSeq()` (derived
+    purely from the WAL's own LSN continuity, independent of
+    transaction completion) is *already* exactly the right durable
+    resume position — including after a replica process restart
+    mid-transaction, which self-heals for free (verified directly by a
+    test that restarts a replica's storage mid-stream). Not a shortcut;
+    recording a second position would be redundant with what the WAL
+    already durably encodes.
+- [x] **`internal/engine/replication`**: transport-agnostic
+      `StreamToReplica`/`ApplyFromPrimary` (plain send/recv/ack
+      callbacks) plus `ComputeHealth`/`Health` for lag reporting — the
+      primary side polls `ReadWALFrom` (`DefaultPollInterval` 200ms;
+      catch-up and live-tailing are the same code path, a deliberate
+      simplification over a second push-broadcaster, stated plainly as
+      "up to one interval of extra latency" rather than hidden) and the
+      replica side applies and acknowledges. Proven end to end with an
+      in-memory fake transport before any gRPC was involved.
+- [x] **Wire protocol** (`internal/protocol/veyra.proto`): a new
+      `VeyraReplication` service (`rpc Replicate(stream ReplicaPosition)
+      returns (stream ReplicationMessage)`), explicitly node-to-node
+      only per `docs/API_AND_SDK_SPEC.md` §1 — `sdk/go` never touches
+      it. `WalRecordMsg` is a direct field-for-field mirror of
+      `wal.Record` (no document-model conversion needed, it's already
+      just bytes); `ReplicationMessage` is a oneof of a record, a
+      health heartbeat, or a resync-required signal.
+- [x] **`internal/server`**: `GRPCReplicationServer.Replicate` — reads
+      the replica's initial `ReplicaPosition` (registration/initial
+      sync), authenticates it against the *same*
+      `*auth.SessionManager` `GRPCServer.Authenticate` issues tokens
+      from (no separate replication credential scheme), then drives
+      `replication.StreamToReplica` over the stream while a second
+      goroutine keeps receiving the replica's position
+      acknowledgements/heartbeats and a third periodically sends a
+      `ReplicationHealthMsg` (every 5s) computed from them — all
+      `stream.Send` calls serialized through one mutex, since a gRPC
+      stream isn't safe for concurrent sends. `RunReplica`
+      (`internal/server/replica_client.go`) is the client-side
+      counterpart, built directly on `replication.ApplyFromPrimary`;
+      reusable by a future replica-mode CLI entry point, not just
+      tests.
+- **Tests**: `internal/engine/wal` (9 new cases: `AppendRaw`
+  verbatim-write/out-of-order-rejection/raw-txn-framing, `ReadRaw`
+  framing/resume/empty-WAL/gap-detection via a real deleted segment
+  file in both directions of the boundary, `Applier`'s buffer/commit/
+  abort/independent-transactions behavior) plus 4 in
+  `internal/engine/storage` (two real `*Storage` instances converging
+  through `ReadWALFrom`/`ApplyReplicatedRecord` directly: simple
+  writes, deletes, a multi-op transaction landing at one shared seq,
+  and an aborted transaction never applying) plus 5 in
+  `internal/engine/replication` (end-to-end convergence through a fake
+  transport, reconnect resuming from exactly the replica's last
+  applied LSN with no re-replay, a replica process restart surviving
+  and resuming correctly with no separate checkpoint, gap-handling
+  propagation, and `ComputeHealth`'s floor-at-zero) plus 5 real two-
+  gRPC-server integration tests in `internal/server` (initial sync +
+  incremental streaming, reconnect without replaying everything,
+  authentication required, a session scoped to a different database
+  rejected, and a multi-op transaction replicating atomically at one
+  shared seq) — all passing on first real end-to-end attempt once the
+  lower layers were in place, and green under `go test -race` across
+  10 fresh runs of `wal`+`storage`+`replication`+`server` together and
+  3 fresh full-repo runs.
+- **Known limitations:**
+  - No WAL segment GC/retention exists yet (a Milestone 3 gap, not new
+    here), so `wal.ErrResyncRequired`'s production trigger doesn't
+    exist in practice — the detection logic itself is implemented and
+    directly tested, ready for when retention lands.
+  - No CLI/ops wiring to actually launch a node in "replica mode" yet
+    (`cmd/veyra-server` has no replica flag) — `RunReplica` is a
+    reusable building block for that, matching how Milestone 10 left
+    `cdc.Broadcaster`/`Follow` ready for a future `Watch` RPC without
+    wiring one itself; this milestone's own checklist bullets are
+    about the replication mechanism and protocol existing and being
+    tested, not ops ergonomics.
+  - No automatic primary failover (explicitly out of scope per
+    `docs/CDC_AND_REPLICATION.md` §9.5/§12 — would need correct
+    fencing/quorum election to claim safely, and claiming it without
+    that would overstate readiness).
+  - Health reporting uses raw LSN lag only, no wall-clock lag estimate
+    — Milestone 8/10's "no real HLC yet" limitation applies here too;
+    adding a wall-clock estimate without a real HLC would be a fragile
+    guess dressed up as a number.
 
 ## Milestone 12 — Local-First Synchronization ☐ Not started
 

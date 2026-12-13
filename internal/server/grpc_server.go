@@ -45,6 +45,12 @@ func NewGRPCServer(dbs *DatabaseSet, logger *slog.Logger) *GRPCServer {
 	}
 }
 
+// Sessions exposes the session manager backing this server's
+// Authenticate/resolveSession, so a sibling service registered on the
+// same gRPC server (GRPCReplicationServer) can accept the exact same
+// session tokens instead of running its own separate auth state.
+func (s *GRPCServer) Sessions() *auth.SessionManager { return s.sessions }
+
 func (s *GRPCServer) Handshake(ctx context.Context, req *veyrapb.HandshakeRequest) (*veyrapb.HandshakeResponse, error) {
 	if req.GetClientProtocolVersion() != CurrentProtocolVersion {
 		return nil, status.Errorf(codes.FailedPrecondition,
@@ -86,6 +92,15 @@ func (s *GRPCServer) Authenticate(ctx context.Context, req *veyrapb.Authenticate
 // requested database — a session authenticated against "app" cannot
 // be used to touch "other", per Session's doc comment.
 func (s *GRPCServer) resolveSession(ctx context.Context, requestedDatabase string) (auth.Session, error) {
+	return resolveSessionFor(s.sessions, ctx, requestedDatabase)
+}
+
+// resolveSessionFor is resolveSession's underlying logic, taking the
+// session manager explicitly so GRPCReplicationServer (a separate
+// type, registered on the same gRPC server and sharing the same
+// *auth.SessionManager via GRPCServer.Sessions) can resolve sessions
+// identically without duplicating this logic.
+func resolveSessionFor(sessions *auth.SessionManager, ctx context.Context, requestedDatabase string) (auth.Session, error) {
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
 		return auth.Session{}, status.Error(codes.Unauthenticated, "missing session token")
@@ -94,7 +109,7 @@ func (s *GRPCServer) resolveSession(ctx context.Context, requestedDatabase strin
 	if len(values) == 0 || values[0] == "" {
 		return auth.Session{}, status.Error(codes.Unauthenticated, "missing session token")
 	}
-	sess, err := s.sessions.Validate(values[0])
+	sess, err := sessions.Validate(values[0])
 	if err != nil {
 		return auth.Session{}, status.Error(codes.Unauthenticated, err.Error())
 	}

@@ -52,13 +52,13 @@ func Replay(ctx context.Context, dir string, fn func(Record) error) (ReplayInfo,
 	}
 
 	var info ReplayInfo
-	pending := make(map[uint64][]Record) // txnID (= its TXN_BEGIN record's own LSN) -> buffered ops
+	applier := NewApplier()
 
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return info, err
 		}
-		truncated, err := replaySegment(segmentPath(dir, id), &info, pending, fn)
+		truncated, err := replaySegment(segmentPath(dir, id), &info, applier, fn)
 		if err != nil {
 			return info, fmt.Errorf("wal: replaying segment %d: %w", id, err)
 		}
@@ -71,7 +71,7 @@ func Replay(ctx context.Context, dir string, fn func(Record) error) (ReplayInfo,
 		}
 	}
 
-	if len(pending) > 0 {
+	if applier.Pending() > 0 {
 		// One or more transactions began but never committed or
 		// aborted before the WAL ended — discarded, per this
 		// function's doc comment.
@@ -95,14 +95,80 @@ func ReplayAll(ctx context.Context, dir string) ([]Record, ReplayInfo, error) {
 	return records, info, err
 }
 
+// Applier holds the transaction-buffering state machine Replay's doc
+// comment describes — begin/buffer/commit-with-shared-LSN/discard-on-
+// abort-or-truncation — factored out into its own type so it can be
+// driven one incoming record at a time, not just over a whole segment
+// file in one pass. internal/engine/storage's replica-apply path
+// (ApplyReplicatedRecord) is the other caller: a physically replicated
+// WAL stream arrives as individual records over a network connection,
+// and must be folded into "what actually becomes a visible mutation"
+// using the exact same rules crash recovery uses — reusing this type
+// is what makes that "the same code path," not a parallel
+// reimplementation that could silently drift from it.
+//
+// An Applier is not safe for concurrent use; it is meant to be owned
+// by exactly one replay/apply loop.
+type Applier struct {
+	pending map[uint64][]Record
+}
+
+// NewApplier returns an Applier with no in-flight transactions.
+func NewApplier() *Applier {
+	return &Applier{pending: make(map[uint64][]Record)}
+}
+
+// Feed processes one record (of any RecordType) and returns the
+// Put/Delete records, if any, that become applicable as a direct
+// result — stamped with the correct seq each should be applied at
+// (a plain record's own LSN, or a transaction's TXN_COMMIT LSN for
+// every op it covers). Most calls return nil: TXN_BEGIN only opens a
+// buffer, a transactional Put/Delete only buffers, and TXN_ABORT
+// discards its buffer without returning anything.
+func (a *Applier) Feed(rec Record) []Record {
+	switch rec.Type {
+	case RecordTxnBegin:
+		a.pending[rec.LSN] = nil
+		return nil
+
+	case RecordPut, RecordDelete:
+		if rec.TxnID == 0 {
+			return []Record{rec}
+		}
+		a.pending[rec.TxnID] = append(a.pending[rec.TxnID], rec)
+		return nil
+
+	case RecordTxnCommit:
+		buffered := a.pending[rec.TxnID]
+		delete(a.pending, rec.TxnID)
+		for i := range buffered {
+			buffered[i].LSN = rec.LSN // every op in a transaction shares the commit's LSN as its seq
+		}
+		return buffered
+
+	case RecordTxnAbort:
+		delete(a.pending, rec.TxnID) // discarded, never applied
+		return nil
+
+	default:
+		return nil
+	}
+}
+
+// Pending reports how many transactions currently have buffered,
+// not-yet-committed-or-aborted ops — used by Replay to decide whether
+// the WAL ended mid-transaction (Truncated).
+func (a *Applier) Pending() int { return len(a.pending) }
+
 // replaySegment decodes every record in one segment (up to the first
 // torn/corrupt one, as determined by scanSegment — reused rather than
 // reimplemented so replay's corruption detection can never diverge
 // from Open's own reopen-time truncation logic) and feeds each one
 // through the transaction-aware state machine described in Replay's
-// doc comment. pending is shared and mutated across calls (one per
-// segment) so a transaction can straddle a segment boundary.
-func replaySegment(path string, info *ReplayInfo, pending map[uint64][]Record, fn func(Record) error) (truncated bool, err error) {
+// doc comment (now factored out as Applier.Feed). applier is shared
+// and mutated across calls (one per segment) so a transaction can
+// straddle a segment boundary.
+func replaySegment(path string, info *ReplayInfo, applier *Applier, fn func(Record) error) (truncated bool, err error) {
 	_, _, truncateAt, scanErr := scanSegment(path)
 	if scanErr != nil {
 		return false, scanErr
@@ -131,35 +197,19 @@ func replaySegment(path string, info *ReplayInfo, pending map[uint64][]Record, f
 		}
 		pos += n
 
+		applied := applier.Feed(rec)
+		for _, appliedRec := range applied {
+			if err := fn(appliedRec); err != nil {
+				return false, err
+			}
+			info.RecordCount++
+		}
 		switch rec.Type {
-		case RecordTxnBegin:
-			pending[rec.LSN] = nil
-
 		case RecordPut, RecordDelete:
 			if rec.TxnID == 0 {
-				if err := fn(rec); err != nil {
-					return false, err
-				}
 				info.LastLSN = rec.LSN
-				info.RecordCount++
-			} else {
-				pending[rec.TxnID] = append(pending[rec.TxnID], rec)
 			}
-
-		case RecordTxnCommit:
-			buffered := pending[rec.TxnID]
-			delete(pending, rec.TxnID)
-			for _, bufRec := range buffered {
-				bufRec.LSN = rec.LSN // every op in a transaction shares the commit's LSN as its seq
-				if err := fn(bufRec); err != nil {
-					return false, err
-				}
-				info.RecordCount++
-			}
-			info.LastLSN = rec.LSN
-
-		case RecordTxnAbort:
-			delete(pending, rec.TxnID) // discarded, never applied
+		case RecordTxnCommit, RecordTxnAbort:
 			info.LastLSN = rec.LSN
 		}
 	}

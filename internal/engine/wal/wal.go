@@ -210,29 +210,65 @@ func (w *WAL) AppendTxn(ctx context.Context, ops []TxnOp) (commitLSN uint64, err
 // appendLocked is Append/AppendTxn's shared core; the caller must
 // already hold w.mu.
 func (w *WAL) appendLocked(txnID uint64, recType RecordType, key, value []byte) (uint64, error) {
-	lsn := w.nextLSN
-	rec := Record{LSN: lsn, Type: recType, TxnID: txnID, Key: key, Value: value}
+	rec := Record{LSN: w.nextLSN, Type: recType, TxnID: txnID, Key: key, Value: value}
+	if err := w.writeRecordLocked(rec); err != nil {
+		return 0, err
+	}
+	w.nextLSN++
+	return rec.LSN, nil
+}
+
+// AppendRaw durably writes rec verbatim — preserving its LSN, Type,
+// TxnID, Key, and Value exactly as given, rather than assigning a new
+// LSN the way Append/AppendTxn do — after verifying rec.LSN is
+// exactly the next one this WAL expects (no gaps, no replays out of
+// order). This is the primitive internal/engine/replication's replica
+// side builds on: a replica's WAL must end up byte-for-byte equivalent
+// to the matching prefix of its primary's WAL, which requires writing
+// the primary's own LSNs, not locally generated ones.
+func (w *WAL) AppendRaw(ctx context.Context, rec Record) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return fmt.Errorf("wal: append on closed WAL")
+	}
+	if rec.LSN != w.nextLSN {
+		return fmt.Errorf("wal: AppendRaw out of order: got LSN %d, want %d", rec.LSN, w.nextLSN)
+	}
+	if err := w.writeRecordLocked(rec); err != nil {
+		return err
+	}
+	w.nextLSN++
+	return nil
+}
+
+// writeRecordLocked encodes and durably writes rec exactly as given
+// (including its LSN), without touching w.nextLSN — callers decide
+// whether/how nextLSN advances. Must be called with w.mu held.
+func (w *WAL) writeRecordLocked(rec Record) error {
 	encoded, err := encodeRecord(rec)
 	if err != nil {
-		return 0, fmt.Errorf("wal: encoding record: %w", err)
+		return fmt.Errorf("wal: encoding record: %w", err)
 	}
 
 	if w.curSize > 0 && w.curSize+int64(len(encoded)) > w.segmentSize {
 		if err := w.rotateLocked(); err != nil {
-			return 0, err
+			return err
 		}
 	}
 
 	if _, err := w.file.Write(encoded); err != nil {
-		return 0, fmt.Errorf("wal: writing record: %w", err)
+		return fmt.Errorf("wal: writing record: %w", err)
 	}
 	if err := w.file.Sync(); err != nil {
-		return 0, fmt.Errorf("wal: fsync: %w", err)
+		return fmt.Errorf("wal: fsync: %w", err)
 	}
 
 	w.curSize += int64(len(encoded))
-	w.nextLSN++
-	return lsn, nil
+	return nil
 }
 
 // Close fsyncs and closes the active segment. Close is idempotent.
