@@ -71,6 +71,8 @@ func registerAdminRoutes(mux *http.ServeMux, reg *metrics.Registry, deps adminDe
 	route("GET /admin/v1/databases/{db}/replication", true, handleAdminReplicationStatus(deps))
 
 	route("POST /admin/v1/databases/{db}/collections/{name}/find", true, handleAdminFindDocuments(deps))
+	route("POST /admin/v1/databases/{db}/collections/{name}/aggregate", true, handleAdminAggregate(deps))
+	route("POST /admin/v1/databases/{db}/collections/{name}/explain", true, handleAdminExplain(deps))
 	route("POST /admin/v1/databases/{db}/collections/{name}/documents", true, handleAdminInsertDocument(deps))
 	route("PATCH /admin/v1/databases/{db}/collections/{name}/documents/{id}", true, handleAdminUpdateDocument(deps))
 	route("PUT /admin/v1/databases/{db}/collections/{name}/documents/{id}", true, handleAdminReplaceDocument(deps))

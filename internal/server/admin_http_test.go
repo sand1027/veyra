@@ -602,6 +602,58 @@ func TestAdminAPI_IndexLifecycle(t *testing.T) {
 	}
 }
 
+func TestAdminAPI_Aggregate(t *testing.T) {
+	a := newAdminTestApp(t)
+	token := a.token(t, "app", "admin", auth.RoleDBAdmin)
+	for _, body := range []string{
+		`{"country":"US","amount":10}`,
+		`{"country":"US","amount":20}`,
+		`{"country":"FR","amount":5}`,
+	} {
+		a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/orders/documents", token, body).Body.Close()
+	}
+
+	pipeline := `{"pipeline":[{"$group":{"_id":"$country","total":{"$sum":"$amount"}}},{"$sort":{"_id":1}}]}`
+	resp := a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/orders/aggregate", token, pipeline)
+	var out admin.DocumentListResponse
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if len(out.Documents) != 2 {
+		t.Fatalf("Documents = %v, want 2 groups (FR, US)", out.Documents)
+	}
+	totals := map[string]float64{}
+	for _, d := range out.Documents {
+		totals[d["_id"].(string)] = d["total"].(float64)
+	}
+	if totals["US"] != 30 || totals["FR"] != 5 {
+		t.Errorf("totals = %v, want US=30 FR=5", totals)
+	}
+}
+
+func TestAdminAPI_Explain(t *testing.T) {
+	a := newAdminTestApp(t)
+	token := a.token(t, "app", "admin", auth.RoleDBAdmin)
+	a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/documents", token, `{"status":"active"}`).Body.Close()
+	a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/indexes", token, `{"name":"by_status","fields":["status"]}`).Body.Close()
+
+	resp := a.do(t, http.MethodPost, "/admin/v1/databases/app/collections/users/explain", token, `{"filter":{"status":"active"},"analyze":true}`)
+	var out admin.ExplainResponse
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if out.AccessPath != "INDEX_SCAN(by_status)" {
+		t.Errorf("AccessPath = %q, want INDEX_SCAN(by_status)", out.AccessPath)
+	}
+	if out.DocumentsReturned != 1 {
+		t.Errorf("DocumentsReturned = %d, want 1", out.DocumentsReturned)
+	}
+}
+
 func TestAdminAPI_Config(t *testing.T) {
 	a := newAdminTestApp(t)
 	token := a.token(t, "app", "admin", auth.RoleDBAdmin)

@@ -180,6 +180,37 @@ type DeleteResultResponse struct {
 	DeletedCount int `json:"deletedCount"`
 }
 
+// AggregateRequest is the body of
+// POST /admin/v1/databases/{db}/collections/{name}/aggregate. Each
+// pipeline entry is a single-key stage document (e.g.
+// {"$match": {...}}), the same shape the gRPC data plane's Aggregate
+// RPC takes.
+type AggregateRequest struct {
+	Pipeline []map[string]interface{} `json:"pipeline"`
+}
+
+// ExplainRequest is the body of
+// POST /admin/v1/databases/{db}/collections/{name}/explain — a
+// FindRequest plus Analyze.
+type ExplainRequest struct {
+	Filter        map[string]interface{} `json:"filter"`
+	Sort          []SortSpec             `json:"sort,omitempty"`
+	Limit         *int                   `json:"limit,omitempty"`
+	Skip          *int                   `json:"skip,omitempty"`
+	Projection    *ProjectionSpec        `json:"projection,omitempty"`
+	ResumeAfterID string                 `json:"resumeAfterId,omitempty"`
+	Analyze       bool                   `json:"analyze"`
+}
+
+// ExplainResponse mirrors the gRPC data plane's ExplainResponse.
+type ExplainResponse struct {
+	AccessPath        string `json:"accessPath"`
+	FilterDescription string `json:"filterDescription"`
+	DocumentsExamined int    `json:"documentsExamined"`
+	DocumentsReturned int    `json:"documentsReturned"`
+	DurationMicros    int64  `json:"durationMicros"`
+}
+
 // CreateIndexRequest is the body of
 // POST /admin/v1/databases/{db}/collections/{name}/indexes.
 type CreateIndexRequest struct {

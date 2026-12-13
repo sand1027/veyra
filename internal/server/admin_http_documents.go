@@ -38,7 +38,7 @@ func handleAdminFindDocuments(deps adminDeps) http.HandlerFunc {
 			}
 		}
 
-		q := query.Query{Filter: query.M(req.Filter), ResumeAfterID: req.ResumeAfterID, Limit: req.Limit, Skip: req.Skip}
+		q := query.Query{Filter: query.M(normalizeMap(req.Filter)), ResumeAfterID: req.ResumeAfterID, Limit: req.Limit, Skip: req.Skip}
 		for _, s := range req.Sort {
 			q.Sort = append(q.Sort, query.SortKey{Field: s.Field, Descending: s.Descending})
 		}
@@ -81,7 +81,7 @@ func handleAdminInsertDocument(deps adminDeps) http.HandlerFunc {
 			writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		res, err := db.Collections.InsertOne(r.Context(), r.PathValue("name"), doc)
+		res, err := db.Collections.InsertOne(r.Context(), r.PathValue("name"), normalizeMap(doc))
 		if err != nil {
 			writeAdminErrorFromEngine(w, err)
 			return
@@ -103,7 +103,7 @@ func handleAdminUpdateDocument(deps adminDeps) http.HandlerFunc {
 			return
 		}
 		res, err := db.Collections.UpdateOne(r.Context(), r.PathValue("name"),
-			collection.Filter{"_id": r.PathValue("id")}, collection.Update{Set: req.Set, Unset: req.Unset})
+			collection.Filter{"_id": r.PathValue("id")}, collection.Update{Set: normalizeMap(req.Set), Unset: req.Unset})
 		if err != nil {
 			writeAdminErrorFromEngine(w, err)
 			return
@@ -128,7 +128,7 @@ func handleAdminReplaceDocument(deps adminDeps) http.HandlerFunc {
 			writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		res, err := db.Collections.ReplaceOne(r.Context(), r.PathValue("name"), collection.Filter{"_id": r.PathValue("id")}, doc)
+		res, err := db.Collections.ReplaceOne(r.Context(), r.PathValue("name"), collection.Filter{"_id": r.PathValue("id")}, normalizeMap(doc))
 		if err != nil {
 			writeAdminErrorFromEngine(w, err)
 			return
