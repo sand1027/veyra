@@ -8,6 +8,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"veyra/internal/engine/collection"
 	"veyra/internal/engine/document"
@@ -87,6 +88,92 @@ func handleAdminInsertDocument(deps adminDeps) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusCreated, admin.InsertDocumentResponse{InsertedID: res.InsertedID})
+	}
+}
+
+// handleAdminBulkInsertDocuments is the HTTP-facing twin of
+// collection.Collections.InsertMany, for the dashboard's "Import JSON
+// file" action: importing N documents is N InsertOne calls under the
+// hood either way, so this just gives the browser one round trip
+// instead of N instead of adding any new engine capability.
+func handleAdminBulkInsertDocuments(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		var req admin.BulkInsertDocumentsRequest
+		if err := decodeJSONBody(r, &req); err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		docs := make([]map[string]interface{}, len(req.Documents))
+		for i, d := range req.Documents {
+			docs[i] = normalizeMap(d)
+		}
+		res, err := db.Collections.InsertMany(r.Context(), r.PathValue("name"), docs, req.Ordered)
+		if err != nil {
+			writeAdminErrorFromEngine(w, err)
+			return
+		}
+		resp := admin.BulkInsertDocumentsResponse{InsertedIDs: res.InsertedIDs}
+		if len(res.Errors) > 0 {
+			resp.Errors = make(map[string]string, len(res.Errors))
+			for i, e := range res.Errors {
+				resp.Errors[strconv.Itoa(i)] = e.Error()
+			}
+		}
+		writeJSON(w, http.StatusCreated, resp)
+	}
+}
+
+// handleAdminBulkUpdateDocuments is the HTTP-facing twin of
+// collection.Collections.UpdateMany, for the dashboard's "Bulk
+// update" action.
+func handleAdminBulkUpdateDocuments(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		var req admin.BulkUpdateDocumentsRequest
+		if err := decodeJSONBody(r, &req); err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		res, err := db.Collections.UpdateMany(r.Context(), r.PathValue("name"),
+			collection.Filter(normalizeMap(req.Filter)), collection.Update{Set: normalizeMap(req.Set), Unset: req.Unset})
+		if err != nil {
+			writeAdminErrorFromEngine(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, admin.UpdateResultResponse{MatchedCount: res.MatchedCount, ModifiedCount: res.ModifiedCount})
+	}
+}
+
+// handleAdminBulkDeleteDocuments is the HTTP-facing twin of
+// collection.Collections.DeleteMany, for the dashboard's "Bulk
+// delete" action.
+func handleAdminBulkDeleteDocuments(deps adminDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db, err := deps.dbs.Get(r.Context(), r.PathValue("db"))
+		if err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_database", err.Error())
+			return
+		}
+		var req admin.BulkDeleteDocumentsRequest
+		if err := decodeJSONBody(r, &req); err != nil {
+			writeAdminError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		res, err := db.Collections.DeleteMany(r.Context(), r.PathValue("name"), collection.Filter(normalizeMap(req.Filter)))
+		if err != nil {
+			writeAdminErrorFromEngine(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, admin.DeleteResultResponse{DeletedCount: res.DeletedCount})
 	}
 }
 

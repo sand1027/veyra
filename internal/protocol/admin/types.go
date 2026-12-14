@@ -180,6 +180,43 @@ type DeleteResultResponse struct {
 	DeletedCount int `json:"deletedCount"`
 }
 
+// BulkInsertDocumentsRequest is the body of
+// POST /admin/v1/databases/{db}/collections/{name}/documents/bulk —
+// the HTTP-facing twin of collection.Collections.InsertMany, for the
+// dashboard's "Import JSON file" action.
+type BulkInsertDocumentsRequest struct {
+	Documents []map[string]interface{} `json:"documents"`
+	Ordered   bool                     `json:"ordered"`
+}
+
+// BulkInsertDocumentsResponse is returned by a bulk insert.
+// InsertedIDs is in input order (successful inserts only); Errors
+// maps a failed input index (as a string, since JSON object keys are
+// always strings) to that document's error message.
+type BulkInsertDocumentsResponse struct {
+	InsertedIDs []string          `json:"insertedIds"`
+	Errors      map[string]string `json:"errors,omitempty"`
+}
+
+// BulkUpdateDocumentsRequest is the body of
+// PATCH /admin/v1/databases/{db}/collections/{name}/documents — the
+// HTTP-facing twin of collection.Collections.UpdateMany, for the
+// dashboard's "Bulk update" action (applies to every document
+// matching Filter, not just one by _id).
+type BulkUpdateDocumentsRequest struct {
+	Filter map[string]interface{} `json:"filter"`
+	Set    map[string]interface{} `json:"set"`
+	Unset  []string               `json:"unset,omitempty"`
+}
+
+// BulkDeleteDocumentsRequest is the body of
+// DELETE /admin/v1/databases/{db}/collections/{name}/documents — the
+// HTTP-facing twin of collection.Collections.DeleteMany, for the
+// dashboard's "Bulk delete" action.
+type BulkDeleteDocumentsRequest struct {
+	Filter map[string]interface{} `json:"filter"`
+}
+
 // AggregateRequest is the body of
 // POST /admin/v1/databases/{db}/collections/{name}/aggregate. Each
 // pipeline entry is a single-key stage document (e.g.

@@ -14,6 +14,7 @@ const collectionRoute = await import("@/app/api/databases/[db]/collections/[name
 const findRoute = await import("@/app/api/databases/[db]/collections/[name]/find/route");
 const documentsRoute = await import("@/app/api/databases/[db]/collections/[name]/documents/route");
 const documentRoute = await import("@/app/api/databases/[db]/collections/[name]/documents/[id]/route");
+const bulkInsertRoute = await import("@/app/api/databases/[db]/collections/[name]/documents/bulk/route");
 
 function req(body) {
   return new Request("http://localhost/x", { method: "POST", body: body ? JSON.stringify(body) : undefined });
@@ -55,6 +56,31 @@ describe("collections routes", () => {
     expect(proxyAdminMock).toHaveBeenCalledWith("/admin/v1/databases/app/collections/users/documents", {
       method: "POST",
       body: { name: "Alex" },
+    });
+  });
+
+  it("documents PATCH/DELETE target the collection-wide (bulk) path", async () => {
+    const params = { params: Promise.resolve({ db: "app", name: "users" }) };
+    await documentsRoute.PATCH(req({ filter: { active: false }, set: { active: true } }), params);
+    expect(proxyAdminMock).toHaveBeenLastCalledWith("/admin/v1/databases/app/collections/users/documents", {
+      method: "PATCH",
+      body: { filter: { active: false }, set: { active: true } },
+    });
+
+    await documentsRoute.DELETE(req({ filter: { active: false } }), params);
+    expect(proxyAdminMock).toHaveBeenLastCalledWith("/admin/v1/databases/app/collections/users/documents", {
+      method: "DELETE",
+      body: { filter: { active: false } },
+    });
+  });
+
+  it("documents/bulk POST inserts many documents", async () => {
+    await bulkInsertRoute.POST(req({ documents: [{ name: "Alex" }, { name: "Bo" }], ordered: true }), {
+      params: Promise.resolve({ db: "app", name: "users" }),
+    });
+    expect(proxyAdminMock).toHaveBeenCalledWith("/admin/v1/databases/app/collections/users/documents/bulk", {
+      method: "POST",
+      body: { documents: [{ name: "Alex" }, { name: "Bo" }], ordered: true },
     });
   });
 
