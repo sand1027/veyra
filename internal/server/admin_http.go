@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"veyra/internal/auth"
 	"veyra/internal/config"
@@ -323,8 +324,19 @@ func handleAdminConfig(deps adminDeps) http.HandlerFunc {
 			ShutdownTimeout: cfg.ShutdownTimeout.String(),
 			MetricsEnabled:  cfg.MetricsEnabled,
 			TLSEnabled:      cfg.TLSEnabled(),
+			IdleTimeout:     idleTimeoutString(cfg.IdleTimeout),
 		})
 	}
+}
+
+// idleTimeoutString renders d for ConfigResponse.IdleTimeout: "" (not
+// "0s") when disabled, since "disabled" and "a zero-length timeout"
+// are different concepts the dashboard should render differently.
+func idleTimeoutString(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	return d.String()
 }
 
 func handleAdminConnections(deps adminDeps) http.HandlerFunc {

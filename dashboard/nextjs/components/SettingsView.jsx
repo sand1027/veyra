@@ -8,13 +8,12 @@ import ErrorBanner from "@/components/ErrorBanner";
  * SettingsView, per docs/FRONTEND_DESIGN.md §3.11. Shows the running
  * instance's own configuration from GET /admin/v1/config
  * (internal/server/admin_http.go's handleAdminConfig): connection
- * limit, and now also whether TLS is enabled
- * (config.Config.TLSEnabled(), wired into both the admin HTTP server
- * and the gRPC data-plane server in internal/server/app.go) — real
- * fields, read-only, since config.Config is loaded once at process
- * startup from environment variables (internal/config) and this
- * implementation has no live-reconfiguration mechanism to change it
- * from the dashboard.
+ * limit, whether TLS is enabled (config.Config.TLSEnabled()), and the
+ * gRPC idle-connection timeout (config.Config.IdleTimeout, "disabled"
+ * when zero) — real fields, read-only, since config.Config is loaded
+ * once at process startup from environment variables
+ * (internal/config) and this implementation has no
+ * live-reconfiguration mechanism to change it from the dashboard.
  *
  * "Project settings, resource tier, and region" describes a cloud
  * control plane this self-hosted implementation does not have at
@@ -74,6 +73,8 @@ export default function SettingsView() {
               <dd className="font-mono text-foreground">{state.data.metricsEnabled ? "yes" : "no"}</dd>
               <dt>TLS</dt>
               <dd className="font-mono text-foreground">{state.data.tlsEnabled ? "enabled" : "disabled"}</dd>
+              <dt>Idle timeout</dt>
+              <dd className="font-mono text-foreground">{state.data.idleTimeout || "disabled"}</dd>
             </dl>
           ) : null}
         </CardContent>

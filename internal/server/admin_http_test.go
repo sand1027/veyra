@@ -758,6 +758,9 @@ func TestAdminAPI_Config(t *testing.T) {
 	if out.TLSEnabled {
 		t.Error("TLSEnabled = true, want false (this test app has no TLS cert/key configured)")
 	}
+	if out.IdleTimeout != "" {
+		t.Errorf("IdleTimeout = %q, want empty (disabled, this test app has no idle timeout configured)", out.IdleTimeout)
+	}
 }
 
 func TestAdminAPI_Connections(t *testing.T) {

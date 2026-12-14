@@ -60,6 +60,15 @@ type Config struct {
 	// default; exists so a deployment can disable it explicitly.
 	MetricsEnabled bool
 
+	// IdleTimeout, when positive, closes a gRPC client connection that
+	// has had no active RPC for this long (grpc-go's own
+	// keepalive.ServerParameters.MaxConnectionIdle — internal/server
+	// passes it straight through, no custom idle-tracking logic of its
+	// own). Zero (the default) means no idle timeout: an existing
+	// self-hosted deployment's long-lived connections keep working
+	// exactly as before unless an operator opts in.
+	IdleTimeout time.Duration
+
 	// TLSCertFile and TLSKeyFile, together, enable TLS for both the
 	// administrative HTTP server and the data-plane gRPC server
 	// (internal/server.App.Run) when both are set — PEM-encoded
@@ -156,6 +165,13 @@ func Load() (Config, error) {
 	if v, ok := lookupEnv("TLS_KEY_FILE"); ok {
 		cfg.TLSKeyFile = v
 	}
+	if v, ok := lookupEnv("IDLE_TIMEOUT"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: invalid %sIDLE_TIMEOUT %q: %w", EnvPrefix, v, err)
+		}
+		cfg.IdleTimeout = d
+	}
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -193,6 +209,9 @@ func (c Config) Validate() error {
 	}
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		return fmt.Errorf("config: TLS_CERT_FILE and TLS_KEY_FILE must both be set or both be empty, got cert=%q key=%q", c.TLSCertFile, c.TLSKeyFile)
+	}
+	if c.IdleTimeout < 0 {
+		return fmt.Errorf("config: IDLE_TIMEOUT must not be negative, got %s", c.IdleTimeout)
 	}
 	return nil
 }

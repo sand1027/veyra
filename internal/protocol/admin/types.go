@@ -411,4 +411,7 @@ type ConfigResponse struct {
 	// or key file paths themselves (no secret-shaped value here, same
 	// principle as this type's own doc comment above).
 	TLSEnabled bool `json:"tlsEnabled"`
+	// IdleTimeout is the configured gRPC connection idle timeout as a
+	// Go duration string, or "" if disabled (the default).
+	IdleTimeout string `json:"idleTimeout"`
 }

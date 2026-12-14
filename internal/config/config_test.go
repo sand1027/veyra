@@ -10,7 +10,7 @@ func clearVeyraEnv(t *testing.T) {
 	keys := []string{
 		"ENVIRONMENT", "HTTP_ADDR", "DATA_DIR", "LOG_LEVEL",
 		"LOG_FORMAT", "SHUTDOWN_TIMEOUT", "METRICS_ENABLED",
-		"TLS_CERT_FILE", "TLS_KEY_FILE",
+		"TLS_CERT_FILE", "TLS_KEY_FILE", "IDLE_TIMEOUT",
 	}
 	for _, k := range keys {
 		t.Setenv(EnvPrefix+k, "")
@@ -147,6 +147,42 @@ func TestLoad_TLSFromEnv(t *testing.T) {
 	}
 	if cfg.TLSCertFile != "/tmp/cert.pem" || cfg.TLSKeyFile != "/tmp/key.pem" || !cfg.TLSEnabled() {
 		t.Errorf("cfg = %+v, want both TLS paths set and TLSEnabled() true", cfg)
+	}
+}
+
+func TestIdleTimeout_DisabledByDefault(t *testing.T) {
+	if Default().IdleTimeout != 0 {
+		t.Errorf("Default().IdleTimeout = %s, want 0 (disabled)", Default().IdleTimeout)
+	}
+}
+
+func TestLoad_IdleTimeoutFromEnv(t *testing.T) {
+	clearVeyraEnv(t)
+	t.Setenv(EnvPrefix+"IDLE_TIMEOUT", "5m")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if cfg.IdleTimeout != 5*time.Minute {
+		t.Errorf("IdleTimeout = %s, want 5m", cfg.IdleTimeout)
+	}
+}
+
+func TestLoad_InvalidIdleTimeoutRejected(t *testing.T) {
+	clearVeyraEnv(t)
+	t.Setenv(EnvPrefix+"IDLE_TIMEOUT", "not-a-duration")
+
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() succeeded with an invalid IDLE_TIMEOUT, want error")
+	}
+}
+
+func TestValidate_RejectsNegativeIdleTimeout(t *testing.T) {
+	cfg := Default()
+	cfg.IdleTimeout = -time.Second
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() succeeded with a negative IdleTimeout, want error")
 	}
 }
 

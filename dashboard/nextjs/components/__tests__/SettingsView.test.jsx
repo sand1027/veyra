@@ -19,6 +19,7 @@ describe("SettingsView", () => {
         shutdownTimeout: "10s",
         metricsEnabled: true,
         tlsEnabled: true,
+        idleTimeout: "5m0s",
       }),
     });
 
@@ -30,6 +31,7 @@ describe("SettingsView", () => {
     expect(screen.getByText("1000")).toBeInTheDocument();
     expect(screen.getByText("yes")).toBeInTheDocument();
     expect(screen.getByText("enabled")).toBeInTheDocument();
+    expect(screen.getByText("5m0s")).toBeInTheDocument();
   });
 
   it("shows TLS as disabled when the backend reports it off", async () => {
@@ -46,12 +48,13 @@ describe("SettingsView", () => {
         shutdownTimeout: "10s",
         metricsEnabled: false,
         tlsEnabled: false,
+        idleTimeout: "",
       }),
     });
 
     render(<SettingsView />);
 
-    await waitFor(() => expect(screen.getByText("disabled")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getAllByText("disabled")).toHaveLength(2));
   });
 
   it("labels project/tier/region as not yet available", async () => {

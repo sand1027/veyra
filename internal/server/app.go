@@ -13,6 +13,7 @@ import (
 	"golang.org/x/net/netutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 
 	"veyra/internal/buildinfo"
 	"veyra/internal/config"
@@ -78,6 +79,14 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 		}
 		tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tlsConfig)))
+	}
+	if cfg.IdleTimeout > 0 {
+		// grpc-go closes a connection with no active RPC for longer
+		// than MaxConnectionIdle by sending it a GOAWAY — this is
+		// grpc-go's own idle-connection mechanism, not a custom
+		// tracker; connectionTracker (conns, above) counts active
+		// connections/streams but was never built to time them out.
+		grpcOpts = append(grpcOpts, grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: cfg.IdleTimeout}))
 	}
 
 	grpcSrv := grpc.NewServer(grpcOpts...)
