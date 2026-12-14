@@ -23,12 +23,20 @@ const ROLES = ["DBAdmin", "ReadWrite", "ReadOnly"];
  *   internal/auth/roles.go's own documented semantics — real,
  *   documented behavior, not live per-member data (there is no
  *   project-member system in this self-hosted-scope implementation).
- * - "Credentials: reveal-once/regenerate" (API keys) and "IP
- *   allowlisting" both describe control-plane/cloud concepts
+ * - "Credentials: reveal-once/regenerate" (API keys) is real too:
+ *   backed by GET/POST /admin/v1/databases/{db}/apikeys and
+ *   DELETE .../apikeys/{id} (internal/server/admin_http_apikeys.go,
+ *   internal/auth/apikeys.go). A key's token is shown exactly once,
+ *   right after creation, and never again — this view never refetches
+ *   or displays it afterward, matching what the backend itself can
+ *   return (only a hash is ever stored). Today a key authenticates
+ *   only against this same admin HTTP API (what this dashboard uses),
+ *   not yet the gRPC data-plane SDK path — stated explicitly in the
+ *   form below rather than implied to work everywhere.
+ * - "IP allowlisting" describes a control-plane/cloud concept
  *   (docs/FRONTEND_DESIGN.md's cloud design doc §2) that this
- *   self-hosted implementation has no backend for at all — no API key
- *   concept, no allowlist store. Both are labeled "not yet available"
- *   rather than faked.
+ *   self-hosted implementation has no backend for at all — no
+ *   allowlist store. Labeled "not yet available" rather than faked.
  *
  * The currently signed-in user cannot delete or reset their own
  * account from this view (the delete/reset controls are simply not
@@ -43,6 +51,67 @@ export default function SecurityView({ database, currentUsername }) {
   const [resetPassword, setResetPassword] = useState("");
   const [resetPending, setResetPending] = useState(false);
   const [deletingUsername, setDeletingUsername] = useState(null);
+
+  const [keysState, setKeysState] = useState({ phase: "loading", keys: [], error: null });
+  const [keyForm, setKeyForm] = useState({ label: "", role: "ReadOnly" });
+  const [creatingKey, setCreatingKey] = useState(false);
+  const [revealedKey, setRevealedKey] = useState(null); // { id, token } — shown once, then dropped
+  const [revokingKeyId, setRevokingKeyId] = useState(null);
+
+  const loadKeys = useCallback(async () => {
+    setKeysState((s) => ({ ...s, phase: "loading", error: null }));
+    try {
+      const res = await fetch(`/api/databases/${database}/apikeys`, { cache: "no-store" });
+      const body = await res.json();
+      if (!res.ok) throw body?.error || { message: `request failed with status ${res.status}` };
+      setKeysState({ phase: "loaded", keys: body.keys || [], error: null });
+    } catch (err) {
+      setKeysState({ phase: "error", keys: [], error: err });
+    }
+  }, [database]);
+
+  useEffect(() => {
+    loadKeys();
+  }, [loadKeys]);
+
+  async function handleCreateKey(e) {
+    e.preventDefault();
+    if (!keyForm.label.trim()) return;
+    setCreatingKey(true);
+    try {
+      const res = await fetch(`/api/databases/${database}/apikeys`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: keyForm.label.trim(), role: keyForm.role }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw body?.error || { message: `request failed with status ${res.status}` };
+      setRevealedKey({ id: body.id, token: body.token });
+      setKeyForm({ label: "", role: "ReadOnly" });
+      await loadKeys();
+    } catch (err) {
+      setKeysState((s) => ({ ...s, error: err }));
+    } finally {
+      setCreatingKey(false);
+    }
+  }
+
+  async function handleRevokeKey(id) {
+    setRevokingKeyId(id);
+    try {
+      const res = await fetch(`/api/databases/${database}/apikeys/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok && res.status !== 204) {
+        const body = await res.json().catch(() => null);
+        throw body?.error || { message: `request failed with status ${res.status}` };
+      }
+      if (revealedKey?.id === id) setRevealedKey(null);
+      await loadKeys();
+    } catch (err) {
+      setKeysState((s) => ({ ...s, error: err }));
+    } finally {
+      setRevokingKeyId(null);
+    }
+  }
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, phase: "loading", error: null }));
@@ -275,11 +344,117 @@ export default function SecurityView({ database, currentUsername }) {
         </table>
       </section>
 
-      <div className="flex flex-col gap-3 rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
+      <section className="flex flex-col gap-3">
         <div>
-          <p className="font-medium text-foreground">API keys</p>
-          <p>Not yet available — this self-hosted instance has no API key concept; only per-database username/password credentials exist today.</p>
+          <h2 className="text-sm font-semibold text-foreground">API keys</h2>
+          <p className="text-xs text-muted-foreground">
+            A long-lived bearer credential for scripts or the CLI. Works against this admin API today (what this
+            dashboard itself uses); not yet accepted by the gRPC data-plane SDK path.
+          </p>
         </div>
+
+        {revealedKey ? (
+          <div className="flex flex-col gap-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-xs">
+            <p className="font-medium text-foreground">
+              Copy this token now — it will not be shown again.
+            </p>
+            <div className="flex items-center gap-2">
+              <code className="flex-1 overflow-x-auto rounded border border-border bg-background px-2 py-1 font-mono text-foreground">
+                {revealedKey.token}
+              </code>
+              <button
+                type="button"
+                onClick={() => navigator.clipboard?.writeText(revealedKey.token)}
+                className="rounded border border-border px-2 py-1 text-xs text-foreground hover:bg-muted"
+              >
+                Copy
+              </button>
+              <button
+                type="button"
+                onClick={() => setRevealedKey(null)}
+                className="rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {keysState.error ? (
+          <ErrorBanner code={keysState.error.code} message={keysState.error.message} onRetry={loadKeys} />
+        ) : null}
+
+        <form onSubmit={handleCreateKey} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3">
+          <input
+            aria-label="Key label"
+            placeholder="Label (e.g. ci-script)"
+            value={keyForm.label}
+            onChange={(e) => setKeyForm((f) => ({ ...f, label: e.target.value }))}
+            className="w-48 rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground outline-none focus:border-primary"
+          />
+          <select
+            aria-label="Key role"
+            value={keyForm.role}
+            onChange={(e) => setKeyForm((f) => ({ ...f, role: e.target.value }))}
+            className="rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+          >
+            {ROLES.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            disabled={creatingKey}
+            className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          >
+            {creatingKey ? "Creating…" : "Create API key"}
+          </button>
+        </form>
+
+        {keysState.phase === "loading" ? (
+          <div className="flex flex-col gap-2" role="status" aria-label="Loading API keys">
+            {[0, 1].map((i) => (
+              <div key={i} className="h-9 animate-pulse rounded-md bg-muted" />
+            ))}
+          </div>
+        ) : keysState.keys.length === 0 ? (
+          <EmptyState title="No API keys yet" description="Create your first API key above." />
+        ) : (
+          <table className="w-full table-fixed border-collapse text-sm">
+            <thead>
+              <tr className="border-b border-border text-left text-xs text-muted-foreground">
+                <th className="py-1.5 font-medium">Label</th>
+                <th className="py-1.5 font-medium">Role</th>
+                <th className="py-1.5 font-medium">Created</th>
+                <th className="py-1.5 font-medium" />
+              </tr>
+            </thead>
+            <tbody>
+              {keysState.keys.map((k) => (
+                <tr key={k.id} className="border-b border-border last:border-0">
+                  <td className="py-1.5 text-xs text-foreground">{k.label}</td>
+                  <td className="py-1.5 text-xs text-muted-foreground">{k.role}</td>
+                  <td className="py-1.5 text-xs text-muted-foreground">
+                    {k.createdAt ? new Date(k.createdAt).toLocaleString() : "—"}
+                  </td>
+                  <td className="py-1.5 text-right">
+                    <TypedConfirmAction
+                      resourceName={k.label}
+                      actionLabel="Revoke"
+                      onConfirm={() => handleRevokeKey(k.id)}
+                      pending={revokingKeyId === k.id}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <div className="flex flex-col gap-3 rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
         <div>
           <p className="font-medium text-foreground">IP allowlisting</p>
           <p>Not yet available — there is no allowlist store or enforcement in the server today.</p>

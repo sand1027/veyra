@@ -311,6 +311,40 @@ type RotateUserPasswordRequest struct {
 	Password string `json:"password"`
 }
 
+// APIKeyInfo describes one API key's metadata (never its secret), for
+// APIKeyListResponse.
+type APIKeyInfo struct {
+	ID        string    `json:"id"`
+	Label     string    `json:"label"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// APIKeyListResponse is returned by
+// GET /admin/v1/databases/{db}/apikeys.
+type APIKeyListResponse struct {
+	Keys []APIKeyInfo `json:"keys"`
+}
+
+// CreateAPIKeyRequest is the body of
+// POST /admin/v1/databases/{db}/apikeys.
+type CreateAPIKeyRequest struct {
+	Label string `json:"label"`
+	Role  string `json:"role"`
+}
+
+// CreateAPIKeyResponse is returned by a successful
+// POST /admin/v1/databases/{db}/apikeys — Token is revealed exactly
+// once, here, and never again; losing it means revoking this key and
+// creating a new one.
+type CreateAPIKeyResponse struct {
+	ID        string    `json:"id"`
+	Token     string    `json:"token"`
+	Label     string    `json:"label"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 // LoginRequest is the body of POST /admin/v1/login — the HTTP-facing
 // twin of the gRPC data plane's Authenticate RPC (veyra.proto's
 // AuthenticateRequest), added so a browser-based client (the

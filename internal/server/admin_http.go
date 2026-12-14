@@ -44,7 +44,7 @@ func registerAdminRoutes(mux *http.ServeMux, reg *metrics.Registry, deps adminDe
 	route := func(pattern string, scoped bool, handler http.HandlerFunc) {
 		var guarded http.HandlerFunc
 		if scoped {
-			guarded = requireAdminForPathDatabase(deps.sessions, handler)
+			guarded = requireAdminForPathDatabase(deps, handler)
 		} else {
 			guarded = requireAdmin(deps.sessions, handler)
 		}
@@ -91,6 +91,9 @@ func registerAdminRoutes(mux *http.ServeMux, reg *metrics.Registry, deps adminDe
 	route("POST /admin/v1/databases/{db}/users", true, handleAdminCreateUser(deps))
 	route("DELETE /admin/v1/databases/{db}/users/{username}", true, handleAdminDeleteUser(deps))
 	route("PATCH /admin/v1/databases/{db}/users/{username}", true, handleAdminRotateUserPassword(deps))
+	route("GET /admin/v1/databases/{db}/apikeys", true, handleAdminListAPIKeys(deps))
+	route("POST /admin/v1/databases/{db}/apikeys", true, handleAdminCreateAPIKey(deps))
+	route("DELETE /admin/v1/databases/{db}/apikeys/{id}", true, handleAdminRevokeAPIKey(deps))
 }
 
 // authenticateSession extracts and validates a "Bearer <token>"
@@ -131,21 +134,65 @@ func requireAdmin(sessions *auth.SessionManager, next http.HandlerFunc) http.Han
 	}
 }
 
+// authenticateForDatabase resolves r's "Bearer <token>" against
+// database db, accepting either a session token (authenticateSession)
+// or an API key (auth.VerifyAPIKey, checked against db's own
+// credential store — API keys are a per-database credential, same as
+// users). Session lookup is tried first since it never needs a
+// storage read; only a token that doesn't match any active session is
+// then tried as an API key, scoped to this one path database — there
+// is no cross-database API-key lookup, matching the fact that a
+// session can't cross databases either.
+//
+// This is why API-key auth only works on *path-scoped* admin routes
+// (this function, used by requireAdminForPathDatabase): the unscoped
+// routes guarded by plain requireAdmin (config/connections/databases)
+// have no single path database to check a key against, so they accept
+// only a session token.
+func authenticateForDatabase(deps adminDeps, r *http.Request, db string) (auth.Session, bool) {
+	if sess, ok := authenticateSession(deps.sessions, r); ok {
+		return sess, true
+	}
+	authz := r.Header.Get("Authorization")
+	token, ok := strings.CutPrefix(authz, "Bearer ")
+	if !ok || token == "" {
+		return auth.Session{}, false
+	}
+	database, err := deps.dbs.Get(r.Context(), db)
+	if err != nil {
+		return auth.Session{}, false
+	}
+	role, err := auth.VerifyAPIKey(r.Context(), database.Store, token)
+	if err != nil {
+		return auth.Session{}, false
+	}
+	return auth.Session{Username: "api-key", Role: role, Database: db}, true
+}
+
 // requireAdminForPathDatabase guards a /admin/v1/databases/{db}/...
-// route: beyond requireAdmin's checks, the session must also be
-// authenticated against the exact database named in the path — the
-// same scoping rule resolveSessionFor enforces for the data plane,
-// applied here too so a DBAdmin session for one database can't
-// administer another.
-func requireAdminForPathDatabase(sessions *auth.SessionManager, next http.HandlerFunc) http.HandlerFunc {
-	return requireAdmin(sessions, func(w http.ResponseWriter, r *http.Request) {
-		sess, _ := authenticateSession(sessions, r) // already validated by requireAdmin
-		if sess.Database != r.PathValue("db") {
-			writeAdminError(w, http.StatusForbidden, "forbidden", "session is not authenticated against this database")
+// route: the caller must present either a session or an API key
+// (authenticateForDatabase) with the DBAdmin role, scoped to the exact
+// database named in the path — the same scoping rule resolveSessionFor
+// enforces for the data plane, applied here too so a DBAdmin
+// credential for one database can't administer another.
+func requireAdminForPathDatabase(deps adminDeps, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		db := r.PathValue("db")
+		sess, ok := authenticateForDatabase(deps, r, db)
+		if !ok {
+			writeAdminError(w, http.StatusUnauthorized, "unauthorized", "a valid session token or API key is required (Authorization: Bearer <token>)")
+			return
+		}
+		if sess.Role != auth.RoleDBAdmin {
+			writeAdminError(w, http.StatusForbidden, "forbidden", "the DBAdmin role is required for administrative operations")
+			return
+		}
+		if sess.Database != db {
+			writeAdminError(w, http.StatusForbidden, "forbidden", "credential is not authenticated against this database")
 			return
 		}
 		next(w, r)
-	})
+	}
 }
 
 func writeAdminError(w http.ResponseWriter, status int, code, message string) {

@@ -227,7 +227,8 @@ func errorClassOf(err error) errClass {
 	case errors.Is(err, collection.ErrCollectionNotFound),
 		errors.Is(err, collection.ErrInvalidCollectionName),
 		errors.Is(err, indexing.ErrIndexNotFound),
-		errors.Is(err, auth.ErrUserNotFound):
+		errors.Is(err, auth.ErrUserNotFound),
+		errors.Is(err, auth.ErrAPIKeyNotFound):
 		return errClassNotFound
 	case errors.Is(err, collection.ErrCollectionAlreadyExists),
 		errors.Is(err, collection.ErrDuplicateKey),
