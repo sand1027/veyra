@@ -3,10 +3,11 @@
 @tailwind utilities;
 
 /*
- * Dark-mode-first color tokens, per docs/FRONTEND_DESIGN.md §1. The
- * dashboard defaults to dark mode (class "dark" on <html>, set in
- * app/layout.jsx) to match the "infrastructure console" design
- * direction rather than a generic light admin template.
+ * Light/dark color tokens. Light is the default (no "dark" class on
+ * <html>) per explicit preference, overriding
+ * docs/FRONTEND_DESIGN.md §1's original dark-mode-first direction;
+ * dark remains available and persisted via ThemeToggle/lib/theme.js
+ * (the "dark" class is added only once a user opts into it).
  */
 @layer base {
   :root.dark {

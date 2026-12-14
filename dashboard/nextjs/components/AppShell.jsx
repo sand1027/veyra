@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Database } from "lucide-react";
 import LogoutButton from "@/components/LogoutButton";
+import ThemeToggle from "@/components/ThemeToggle";
 
 /**
  * AppShell is the dashboard's persistent layout: top bar + sidebar
@@ -73,6 +74,7 @@ export default function AppShell({ children, session }) {
       <div className="flex flex-1 flex-col">
         <header className="flex h-14 items-center justify-between border-b border-border px-6">
           <span className="text-sm font-medium text-foreground">Overview</span>
+          <ThemeToggle />
         </header>
         <main className="flex-1 p-6">{children}</main>
       </div>
