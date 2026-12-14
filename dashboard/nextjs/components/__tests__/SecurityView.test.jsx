@@ -3,7 +3,15 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SecurityView from "@/components/SecurityView";
 
-function mockFetchSequence({ usersBefore, usersAfter, keysBefore = [], keysAfter = [], createKeyResponse } = {}) {
+function mockFetchSequence({
+  usersBefore,
+  usersAfter,
+  keysBefore = [],
+  keysAfter = [],
+  createKeyResponse,
+  allowlistBefore = [],
+  putAllowlistResponse,
+} = {}) {
   let currentUsers = usersBefore;
   let currentKeys = keysBefore;
   return vi.fn().mockImplementation((url, init) => {
@@ -31,6 +39,19 @@ function mockFetchSequence({ usersBefore, usersAfter, keysBefore = [], keysAfter
     }
     if (url.endsWith("/apikeys")) {
       return Promise.resolve({ ok: true, json: async () => ({ keys: currentKeys }) });
+    }
+    if (url.endsWith("/security/allowlist") && init?.method === "PUT") {
+      if (putAllowlistResponse?.status === 400) {
+        return Promise.resolve({
+          ok: false,
+          status: 400,
+          json: async () => ({ error: { code: "would_lock_out", message: putAllowlistResponse.message } }),
+        });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ entries: putAllowlistResponse?.entries ?? [] }) });
+    }
+    if (url.endsWith("/security/allowlist")) {
+      return Promise.resolve({ ok: true, json: async () => ({ entries: allowlistBefore }) });
     }
     return Promise.resolve({ ok: true, json: async () => ({}) });
   });
@@ -115,12 +136,11 @@ describe("SecurityView", () => {
     await waitFor(() => expect(screen.queryByLabelText(/new password for alice/i)).not.toBeInTheDocument());
   });
 
-  it("shows the access-policies reference table and the IP-allowlisting not-yet-available notice", async () => {
+  it("shows the access-policies reference table", async () => {
     global.fetch = mockFetchSequence({ usersBefore: [], usersAfter: [] });
     render(<SecurityView database="app" currentUsername="admin" />);
     await waitFor(() => expect(screen.getByText(/access policies/i)).toBeInTheDocument());
-    expect(screen.getByText(/ip allowlisting/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/not yet available/i)).toHaveLength(1);
+    expect(within(screen.getAllByRole("table")[0]).getByText("DBAdmin")).toBeInTheDocument();
   });
 
   it("renders an empty state with no API keys", async () => {
@@ -177,5 +197,62 @@ describe("SecurityView", () => {
     await user.click(screen.getByRole("button", { name: /confirm/i }));
 
     await waitFor(() => expect(screen.getByText(/no api keys yet/i)).toBeInTheDocument());
+  });
+
+  it("shows an unrestricted message with no allowlist entries", async () => {
+    global.fetch = mockFetchSequence({ usersBefore: [], usersAfter: [], allowlistBefore: [] });
+    render(<SecurityView database="app" currentUsername="admin" />);
+    await waitFor(() => expect(screen.getByText(/every address is currently allowed/i)).toBeInTheDocument());
+  });
+
+  it("lists existing allowlist entries", async () => {
+    global.fetch = mockFetchSequence({
+      usersBefore: [],
+      usersAfter: [],
+      allowlistBefore: [{ cidr: "10.0.0.0/8", label: "office" }],
+    });
+    render(<SecurityView database="app" currentUsername="admin" />);
+    await waitFor(() => expect(screen.getByText("10.0.0.0/8")).toBeInTheDocument());
+    expect(screen.getByText("office")).toBeInTheDocument();
+  });
+
+  it("adds an entry to the draft and saves the allowlist", async () => {
+    global.fetch = mockFetchSequence({
+      usersBefore: [],
+      usersAfter: [],
+      allowlistBefore: [],
+      putAllowlistResponse: { entries: [{ cidr: "10.0.0.0/8", label: "office" }] },
+    });
+    const user = userEvent.setup();
+    render(<SecurityView database="app" currentUsername="admin" />);
+    await waitFor(() => expect(screen.getByText(/every address is currently allowed/i)).toBeInTheDocument());
+
+    await user.type(screen.getByLabelText(/^cidr$/i), "10.0.0.0/8");
+    await user.type(screen.getByLabelText(/allowlist entry label/i), "office");
+    await user.click(screen.getByRole("button", { name: /add to list/i }));
+    expect(screen.getByText("10.0.0.0/8")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /save allowlist/i }));
+    await waitFor(() => expect(screen.getByText("office")).toBeInTheDocument());
+  });
+
+  it("shows a would-lock-you-out warning and only saves once confirmed", async () => {
+    global.fetch = mockFetchSequence({
+      usersBefore: [],
+      usersAfter: [],
+      allowlistBefore: [],
+      putAllowlistResponse: { status: 400, message: "saving this list would exclude your own current address" },
+    });
+    const user = userEvent.setup();
+    render(<SecurityView database="app" currentUsername="admin" />);
+    await waitFor(() => expect(screen.getByText(/every address is currently allowed/i)).toBeInTheDocument());
+
+    await user.type(screen.getByLabelText(/^cidr$/i), "203.0.113.0/24");
+    await user.click(screen.getByRole("button", { name: /add to list/i }));
+    await user.click(screen.getByRole("button", { name: /save allowlist/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
+    expect(screen.getByText(/would exclude your own current address/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /save anyway/i })).toBeInTheDocument();
   });
 });

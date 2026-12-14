@@ -33,10 +33,16 @@ const ROLES = ["DBAdmin", "ReadWrite", "ReadOnly"];
  *   only against this same admin HTTP API (what this dashboard uses),
  *   not yet the gRPC data-plane SDK path — stated explicitly in the
  *   form below rather than implied to work everywhere.
- * - "IP allowlisting" describes a control-plane/cloud concept
- *   (docs/FRONTEND_DESIGN.md's cloud design doc §2) that this
- *   self-hosted implementation has no backend for at all — no
- *   allowlist store. Labeled "not yet available" rather than faked.
+ * - "IP allowlisting" is real: backed by
+ *   GET/PUT /admin/v1/databases/{db}/security/allowlist
+ *   (internal/server/admin_http_security.go,
+ *   internal/auth/allowlist.go). Saving a list that would exclude the
+ *   signed-in user's own current address is rejected with a specific
+ *   error unless they explicitly confirm "save anyway" (the design
+ *   doc's "will this lock me out" warning) — and confirming really
+ *   does lock that client out afterward, the same as a real firewall
+ *   rule would, since enforcement applies to every admin route
+ *   including this one.
  *
  * The currently signed-in user cannot delete or reset their own
  * account from this view (the delete/reset controls are simply not
@@ -110,6 +116,66 @@ export default function SecurityView({ database, currentUsername }) {
       setKeysState((s) => ({ ...s, error: err }));
     } finally {
       setRevokingKeyId(null);
+    }
+  }
+
+  const [allowlistState, setAllowlistState] = useState({ phase: "loading", saved: [], error: null });
+  const [draft, setDraft] = useState([]);
+  const [newEntry, setNewEntry] = useState({ cidr: "", label: "" });
+  const [savingAllowlist, setSavingAllowlist] = useState(false);
+  const [lockoutWarning, setLockoutWarning] = useState(null);
+
+  const loadAllowlist = useCallback(async () => {
+    setAllowlistState((s) => ({ ...s, phase: "loading", error: null }));
+    try {
+      const res = await fetch(`/api/databases/${database}/security/allowlist`, { cache: "no-store" });
+      const body = await res.json();
+      if (!res.ok) throw body?.error || { message: `request failed with status ${res.status}` };
+      setAllowlistState({ phase: "loaded", saved: body.entries || [], error: null });
+      setDraft(body.entries || []);
+    } catch (err) {
+      setAllowlistState({ phase: "error", saved: [], error: err });
+    }
+  }, [database]);
+
+  useEffect(() => {
+    loadAllowlist();
+  }, [loadAllowlist]);
+
+  function handleAddDraftEntry(e) {
+    e.preventDefault();
+    if (!newEntry.cidr.trim()) return;
+    setDraft((d) => [...d, { cidr: newEntry.cidr.trim(), label: newEntry.label.trim() }]);
+    setNewEntry({ cidr: "", label: "" });
+  }
+
+  function handleRemoveDraftEntry(i) {
+    setDraft((d) => d.filter((_, idx) => idx !== i));
+  }
+
+  async function handleSaveAllowlist(force) {
+    setSavingAllowlist(true);
+    setLockoutWarning(null);
+    try {
+      const res = await fetch(`/api/databases/${database}/security/allowlist`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entries: draft, force }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (body?.error?.code === "would_lock_out") {
+          setLockoutWarning(body.error.message);
+          return;
+        }
+        throw body?.error || { message: `request failed with status ${res.status}` };
+      }
+      setAllowlistState({ phase: "loaded", saved: body.entries || [], error: null });
+      setDraft(body.entries || []);
+    } catch (err) {
+      setAllowlistState((s) => ({ ...s, error: err }));
+    } finally {
+      setSavingAllowlist(false);
     }
   }
 
@@ -454,12 +520,104 @@ export default function SecurityView({ database, currentUsername }) {
         )}
       </section>
 
-      <div className="flex flex-col gap-3 rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground">
+      <section className="flex flex-col gap-3">
         <div>
-          <p className="font-medium text-foreground">IP allowlisting</p>
-          <p>Not yet available — there is no allowlist store or enforcement in the server today.</p>
+          <h2 className="text-sm font-semibold text-foreground">IP allowlisting</h2>
+          <p className="text-xs text-muted-foreground">
+            Restricts which client addresses can reach this database&apos;s administrative API (what this dashboard
+            itself uses). An empty list means unrestricted — allowlisting is opt-in.
+          </p>
         </div>
-      </div>
+
+        {allowlistState.error ? (
+          <ErrorBanner code={allowlistState.error.code} message={allowlistState.error.message} onRetry={loadAllowlist} />
+        ) : null}
+
+        {lockoutWarning ? (
+          <div role="alert" className="flex flex-col gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+            <p>{lockoutWarning}</p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => handleSaveAllowlist(true)}
+                disabled={savingAllowlist}
+                className="w-fit rounded bg-destructive px-2 py-1 font-medium text-destructive-foreground disabled:opacity-40"
+              >
+                Save anyway
+              </button>
+              <button
+                type="button"
+                onClick={() => setLockoutWarning(null)}
+                className="w-fit rounded px-2 py-1 text-muted-foreground hover:bg-muted"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <form onSubmit={handleAddDraftEntry} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-3">
+          <input
+            aria-label="CIDR"
+            placeholder="e.g. 10.0.0.0/8"
+            value={newEntry.cidr}
+            onChange={(e) => setNewEntry((f) => ({ ...f, cidr: e.target.value }))}
+            className="w-48 rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground outline-none focus:border-primary"
+          />
+          <input
+            aria-label="Allowlist entry label"
+            placeholder="Label (e.g. office)"
+            value={newEntry.label}
+            onChange={(e) => setNewEntry((f) => ({ ...f, label: e.target.value }))}
+            className="w-40 rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground outline-none focus:border-primary"
+          />
+          <button
+            type="submit"
+            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground hover:bg-muted"
+          >
+            Add to list
+          </button>
+        </form>
+
+        {allowlistState.phase === "loading" ? (
+          <div className="h-16 animate-pulse rounded-md bg-muted" role="status" aria-label="Loading allowlist" />
+        ) : (
+          <>
+            {draft.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No entries — every address is currently allowed.</p>
+            ) : (
+              <ul className="flex flex-col gap-1.5">
+                {draft.map((entry, i) => (
+                  <li
+                    key={`${entry.cidr}-${i}`}
+                    className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1.5 text-xs"
+                  >
+                    <span>
+                      <span className="font-mono text-foreground">{entry.cidr}</span>
+                      {entry.label ? <span className="ml-2 text-muted-foreground">{entry.label}</span> : null}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveDraftEntry(i)}
+                      className="text-muted-foreground hover:text-destructive"
+                    >
+                      remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button
+              type="button"
+              onClick={() => handleSaveAllowlist(false)}
+              disabled={savingAllowlist}
+              className="w-fit rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              {savingAllowlist ? "Saving…" : "Save allowlist"}
+            </button>
+          </>
+        )}
+      </section>
     </div>
   );
 }

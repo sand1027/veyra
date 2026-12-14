@@ -345,6 +345,31 @@ type CreateAPIKeyResponse struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
+// AllowlistEntry is one CIDR range permitted to reach the
+// administrative HTTP API for a database.
+type AllowlistEntry struct {
+	CIDR      string    `json:"cidr"`
+	Label     string    `json:"label"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// GetAllowlistResponse is returned by
+// GET /admin/v1/databases/{db}/security/allowlist.
+type GetAllowlistResponse struct {
+	Entries []AllowlistEntry `json:"entries"`
+}
+
+// SetAllowlistRequest is the body of
+// PUT /admin/v1/databases/{db}/security/allowlist — replaces the
+// entire allowlist. Force must be true to save a list that would
+// exclude the caller's own current address (otherwise the server
+// rejects it with a would-lock-you-out error, per
+// docs/FRONTEND_DESIGN.md §3.9's "will this lock me out" warning).
+type SetAllowlistRequest struct {
+	Entries []AllowlistEntry `json:"entries"`
+	Force   bool             `json:"force"`
+}
+
 // LoginRequest is the body of POST /admin/v1/login — the HTTP-facing
 // twin of the gRPC data plane's Authenticate RPC (veyra.proto's
 // AuthenticateRequest), added so a browser-based client (the
