@@ -49,7 +49,10 @@ func run() error {
 
 	reg := metrics.New()
 
-	app := server.New(cfg, logger, reg, tracer)
+	app, err := server.New(cfg, logger, reg, tracer)
+	if err != nil {
+		return fmt.Errorf("constructing server: %w", err)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

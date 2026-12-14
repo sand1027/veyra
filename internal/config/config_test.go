@@ -10,6 +10,7 @@ func clearVeyraEnv(t *testing.T) {
 	keys := []string{
 		"ENVIRONMENT", "HTTP_ADDR", "DATA_DIR", "LOG_LEVEL",
 		"LOG_FORMAT", "SHUTDOWN_TIMEOUT", "METRICS_ENABLED",
+		"TLS_CERT_FILE", "TLS_KEY_FILE",
 	}
 	for _, k := range keys {
 		t.Setenv(EnvPrefix+k, "")
@@ -117,5 +118,49 @@ func TestValidate_RejectsNonPositiveShutdownTimeout(t *testing.T) {
 	cfg.ShutdownTimeout = 0
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("Validate() succeeded with zero ShutdownTimeout, want error")
+	}
+}
+
+func TestTLSEnabled_FalseByDefault(t *testing.T) {
+	if Default().TLSEnabled() {
+		t.Error("Default().TLSEnabled() = true, want false")
+	}
+}
+
+func TestTLSEnabled_TrueWhenBothSet(t *testing.T) {
+	cfg := Default()
+	cfg.TLSCertFile = "/tmp/cert.pem"
+	cfg.TLSKeyFile = "/tmp/key.pem"
+	if !cfg.TLSEnabled() {
+		t.Error("TLSEnabled() = false, want true when both cert and key are set")
+	}
+}
+
+func TestLoad_TLSFromEnv(t *testing.T) {
+	clearVeyraEnv(t)
+	t.Setenv(EnvPrefix+"TLS_CERT_FILE", "/tmp/cert.pem")
+	t.Setenv(EnvPrefix+"TLS_KEY_FILE", "/tmp/key.pem")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if cfg.TLSCertFile != "/tmp/cert.pem" || cfg.TLSKeyFile != "/tmp/key.pem" || !cfg.TLSEnabled() {
+		t.Errorf("cfg = %+v, want both TLS paths set and TLSEnabled() true", cfg)
+	}
+}
+
+func TestValidate_RejectsOnlyOneTLSFieldSet(t *testing.T) {
+	cfg := Default()
+	cfg.TLSCertFile = "/tmp/cert.pem"
+	// TLSKeyFile deliberately left empty.
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() succeeded with only TLSCertFile set, want error")
+	}
+
+	cfg2 := Default()
+	cfg2.TLSKeyFile = "/tmp/key.pem"
+	if err := cfg2.Validate(); err == nil {
+		t.Fatal("Validate() succeeded with only TLSKeyFile set, want error")
 	}
 }

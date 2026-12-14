@@ -406,4 +406,9 @@ type ConfigResponse struct {
 	LogFormat       string `json:"logFormat"`
 	ShutdownTimeout string `json:"shutdownTimeout"`
 	MetricsEnabled  bool   `json:"metricsEnabled"`
+	// TLSEnabled reports whether both the admin HTTP server and the
+	// gRPC data-plane server are serving TLS — never the certificate
+	// or key file paths themselves (no secret-shaped value here, same
+	// principle as this type's own doc comment above).
+	TLSEnabled bool `json:"tlsEnabled"`
 }

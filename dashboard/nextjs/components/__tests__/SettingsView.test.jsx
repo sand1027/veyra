@@ -5,7 +5,7 @@ import SettingsView from "@/components/SettingsView";
 describe("SettingsView", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it("renders the running instance's real configuration", async () => {
+  it("renders the running instance's real configuration, including TLS status", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -18,6 +18,7 @@ describe("SettingsView", () => {
         logFormat: "text",
         shutdownTimeout: "10s",
         metricsEnabled: true,
+        tlsEnabled: true,
       }),
     });
 
@@ -28,9 +29,10 @@ describe("SettingsView", () => {
     expect(screen.getByText("/tmp/veyra-data")).toBeInTheDocument();
     expect(screen.getByText("1000")).toBeInTheDocument();
     expect(screen.getByText("yes")).toBeInTheDocument();
+    expect(screen.getByText("enabled")).toBeInTheDocument();
   });
 
-  it("labels project/tier/region and TLS/idle-timeout settings as not yet available", async () => {
+  it("shows TLS as disabled when the backend reports it off", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -43,14 +45,36 @@ describe("SettingsView", () => {
         logFormat: "text",
         shutdownTimeout: "10s",
         metricsEnabled: false,
+        tlsEnabled: false,
+      }),
+    });
+
+    render(<SettingsView />);
+
+    await waitFor(() => expect(screen.getByText("disabled")).toBeInTheDocument());
+  });
+
+  it("labels project/tier/region as not yet available", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        environment: "development",
+        httpAddr: ":8080",
+        grpcAddr: ":7000",
+        dataDir: "/tmp/veyra-data",
+        maxConnections: 1000,
+        logLevel: "info",
+        logFormat: "text",
+        shutdownTimeout: "10s",
+        metricsEnabled: false,
+        tlsEnabled: false,
       }),
     });
 
     render(<SettingsView />);
 
     await waitFor(() => expect(screen.getByText(/project settings, resource tier, and region/i)).toBeInTheDocument());
-    expect(screen.getByText(/tls requirements and idle timeout/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/not yet available/i)).toHaveLength(2);
+    expect(screen.getAllByText(/not yet available/i)).toHaveLength(1);
   });
 
   it("shows an error banner when the config call fails", async () => {

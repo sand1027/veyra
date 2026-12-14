@@ -46,7 +46,11 @@ func newTestApp(t *testing.T) (*App, string) {
 		t.Fatalf("tracing.New() error: %v", err)
 	}
 
-	return New(cfg, logger, reg, tracer), fmt.Sprintf("http://127.0.0.1:%d", port)
+	app, err := New(cfg, logger, reg, tracer)
+	if err != nil {
+		t.Fatalf("New() error: %v", err)
+	}
+	return app, fmt.Sprintf("http://127.0.0.1:%d", port)
 }
 
 func TestApp_StartsServesAndShutsDownCleanly(t *testing.T) {
@@ -101,7 +105,10 @@ func TestApp_Run_FailsOnPortInUse(t *testing.T) {
 	logger, _ := logging.New(logging.Options{Level: "error", Format: "text"})
 	reg := metrics.New()
 	tracer, _ := tracing.New(tracing.Options{Exporter: "none"})
-	app := New(cfg, logger, reg, tracer)
+	app, err := New(cfg, logger, reg, tracer)
+	if err != nil {
+		t.Fatalf("New() error: %v", err)
+	}
 
 	if err := app.Run(context.Background()); err == nil {
 		t.Fatal("expected Run() to fail when the configured port is already in use")

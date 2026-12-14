@@ -59,6 +59,28 @@ type Config struct {
 	// MetricsEnabled toggles whether /metrics is served. Always true by
 	// default; exists so a deployment can disable it explicitly.
 	MetricsEnabled bool
+
+	// TLSCertFile and TLSKeyFile, together, enable TLS for both the
+	// administrative HTTP server and the data-plane gRPC server
+	// (internal/server.App.Run) when both are set — PEM-encoded
+	// certificate and private key file paths. Neither is set by
+	// default: a freshly started veyra-server speaks plaintext,
+	// matching Milestone 1's "start with zero configuration" goal. A
+	// production deployment sets both to require encrypted traffic,
+	// per docs/DEPLOYMENT_AND_SECURITY.md's expectation that network
+	// traffic to a production instance is encrypted; see Validate for
+	// why exactly one being set is rejected rather than silently
+	// ignored.
+	TLSCertFile string
+	TLSKeyFile  string
+}
+
+// TLSEnabled reports whether both TLSCertFile and TLSKeyFile are set —
+// the single place that decides "is TLS on," so the HTTP server, the
+// gRPC server, and the admin API's reported config can never disagree
+// about it.
+func (c Config) TLSEnabled() bool {
+	return c.TLSCertFile != "" && c.TLSKeyFile != ""
 }
 
 // Default returns the configuration used when no environment variables
@@ -128,6 +150,12 @@ func Load() (Config, error) {
 		}
 		cfg.MaxConnections = n
 	}
+	if v, ok := lookupEnv("TLS_CERT_FILE"); ok {
+		cfg.TLSCertFile = v
+	}
+	if v, ok := lookupEnv("TLS_KEY_FILE"); ok {
+		cfg.TLSKeyFile = v
+	}
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -162,6 +190,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxConnections <= 0 {
 		return fmt.Errorf("config: MAX_CONNECTIONS must be positive, got %d", c.MaxConnections)
+	}
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		return fmt.Errorf("config: TLS_CERT_FILE and TLS_KEY_FILE must both be set or both be empty, got cert=%q key=%q", c.TLSCertFile, c.TLSKeyFile)
 	}
 	return nil
 }

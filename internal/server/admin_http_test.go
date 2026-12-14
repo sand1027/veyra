@@ -755,6 +755,9 @@ func TestAdminAPI_Config(t *testing.T) {
 	if out.GRPCAddr != a.app.cfg.GRPCAddr {
 		t.Errorf("GRPCAddr = %q, want %q", out.GRPCAddr, a.app.cfg.GRPCAddr)
 	}
+	if out.TLSEnabled {
+		t.Error("TLSEnabled = true, want false (this test app has no TLS cert/key configured)")
+	}
 }
 
 func TestAdminAPI_Connections(t *testing.T) {

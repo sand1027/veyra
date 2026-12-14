@@ -322,6 +322,7 @@ func handleAdminConfig(deps adminDeps) http.HandlerFunc {
 			LogFormat:       cfg.LogFormat,
 			ShutdownTimeout: cfg.ShutdownTimeout.String(),
 			MetricsEnabled:  cfg.MetricsEnabled,
+			TLSEnabled:      cfg.TLSEnabled(),
 		})
 	}
 }

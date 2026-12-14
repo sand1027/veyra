@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 
 	"golang.org/x/net/netutil"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 
 	"veyra/internal/buildinfo"
 	"veyra/internal/config"
@@ -38,8 +40,12 @@ type App struct {
 }
 
 // New assembles an App from cfg. It does not start anything network-
-// facing yet; call Run for that.
-func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *tracing.Provider) *App {
+// facing yet; call Run for that. Returns an error only if cfg enables
+// TLS (both TLSCertFile and TLSKeyFile set) and that certificate/key
+// pair fails to load — every other failure mode this constructor could
+// have is already ruled out by cfg.Validate() before New is ever
+// called (see cmd/veyra-server/main.go and every test's newTestApp).
+func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *tracing.Provider) (*App, error) {
 	reg.BuildInfo.WithLabelValues(buildinfo.Version, buildinfo.Commit, buildinfo.GoVersion()).Set(1)
 
 	dbs := NewDatabaseSet(cfg.DataDir, storage.Options{})
@@ -55,10 +61,26 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 		repl:     grpcReplicationServer,
 	})
 
-	grpcSrv := grpc.NewServer(
+	// TLS, when configured, is loaded once here (not per-connection) and
+	// shared between the gRPC server (which needs its credentials at
+	// construction time, as a grpc.ServerOption) and the HTTP server
+	// (which takes a *tls.Config directly) — one certificate, one
+	// decision, used identically by both listeners Run starts.
+	var tlsConfig *tls.Config
+	grpcOpts := []grpc.ServerOption{
 		grpc.ChainUnaryInterceptor(conns.unaryInterceptor, unaryTimeoutInterceptor),
 		grpc.ChainStreamInterceptor(conns.streamInterceptor),
-	)
+	}
+	if cfg.TLSEnabled() {
+		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("server: loading TLS certificate/key: %w", err)
+		}
+		tlsConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(tlsConfig)))
+	}
+
+	grpcSrv := grpc.NewServer(grpcOpts...)
 	veyrapb.RegisterVeyraDataServer(grpcSrv, grpcDataServer)
 	veyrapb.RegisterVeyraReplicationServer(grpcSrv, grpcReplicationServer)
 
@@ -70,6 +92,7 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 		httpServer: &http.Server{
 			Addr:              cfg.HTTPAddr,
 			Handler:           httpHandler,
+			TLSConfig:         tlsConfig,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       15 * time.Second,
 			WriteTimeout:      15 * time.Second,
@@ -78,7 +101,7 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 		grpcServer: grpcSrv,
 		dbs:        dbs,
 		conns:      conns,
-	}
+	}, nil
 }
 
 // Run starts the application and blocks until ctx is canceled (e.g. by a
@@ -104,9 +127,18 @@ func (a *App) Run(ctx context.Context) error {
 
 	serveErr := make(chan error, 2)
 	go func() {
-		a.logger.Info("administrative http server listening", "addr", httpLn.Addr().String())
-		if err := a.httpServer.Serve(httpLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serveErr <- fmt.Errorf("admin http server: %w", err)
+		a.logger.Info("administrative http server listening", "addr", httpLn.Addr().String(), "tls", a.cfg.TLSEnabled())
+		// ServeTLS with empty cert/key file arguments reuses
+		// a.httpServer.TLSConfig's already-loaded certificate (set once
+		// in New) rather than reloading it from disk per listener.
+		var serveErr2 error
+		if a.cfg.TLSEnabled() {
+			serveErr2 = a.httpServer.ServeTLS(httpLn, "", "")
+		} else {
+			serveErr2 = a.httpServer.Serve(httpLn)
+		}
+		if serveErr2 != nil && !errors.Is(serveErr2, http.ErrServerClosed) {
+			serveErr <- fmt.Errorf("admin http server: %w", serveErr2)
 			return
 		}
 		serveErr <- nil

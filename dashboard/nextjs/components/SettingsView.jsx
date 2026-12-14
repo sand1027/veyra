@@ -5,19 +5,21 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import ErrorBanner from "@/components/ErrorBanner";
 
 /**
- * SettingsView, per docs/FRONTEND_DESIGN.md §3.11. Every sub-section
- * there (project name/members/invites, resource-tier change, region,
- * TLS requirements, idle timeout) describes a cloud control plane
- * this self-hosted implementation does not have: there is no
- * project/org/member system, no provisioning tiers, and
- * config.Config has no TLS or idle-timeout field at all. The only
- * real, read-only content is the running instance's own configuration
- * from GET /admin/v1/config (internal/server/admin_http.go's
- * handleAdminConfig) — including its connection limit, the one part
- * of "Connection settings" that does exist. Nothing here is editable:
- * config.Config is loaded once at process startup from environment
- * variables (internal/config), and this implementation has no
- * live-reconfiguration mechanism to change it from the dashboard.
+ * SettingsView, per docs/FRONTEND_DESIGN.md §3.11. Shows the running
+ * instance's own configuration from GET /admin/v1/config
+ * (internal/server/admin_http.go's handleAdminConfig): connection
+ * limit, and now also whether TLS is enabled
+ * (config.Config.TLSEnabled(), wired into both the admin HTTP server
+ * and the gRPC data-plane server in internal/server/app.go) — real
+ * fields, read-only, since config.Config is loaded once at process
+ * startup from environment variables (internal/config) and this
+ * implementation has no live-reconfiguration mechanism to change it
+ * from the dashboard.
+ *
+ * "Project settings, resource tier, and region" describes a cloud
+ * control plane this self-hosted implementation does not have at
+ * all: no project/org/member system, no provisioning tiers — labeled
+ * not yet available rather than faked.
  */
 export default function SettingsView() {
   const [state, setState] = useState({ phase: "loading", data: null, error: null });
@@ -70,6 +72,8 @@ export default function SettingsView() {
               <dd className="font-mono text-foreground">{state.data.shutdownTimeout}</dd>
               <dt>Metrics enabled</dt>
               <dd className="font-mono text-foreground">{state.data.metricsEnabled ? "yes" : "no"}</dd>
+              <dt>TLS</dt>
+              <dd className="font-mono text-foreground">{state.data.tlsEnabled ? "enabled" : "disabled"}</dd>
             </dl>
           ) : null}
         </CardContent>
@@ -82,10 +86,6 @@ export default function SettingsView() {
             Not yet available — this self-hosted instance has no project/organization/member system or
             provisioning tiers to configure.
           </p>
-        </div>
-        <div>
-          <p className="font-medium text-foreground">TLS requirements and idle timeout</p>
-          <p>Not yet available — the running configuration has no TLS or idle-timeout setting today.</p>
         </div>
       </div>
     </div>
