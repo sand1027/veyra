@@ -60,6 +60,22 @@ type Config struct {
 	// default; exists so a deployment can disable it explicitly.
 	MetricsEnabled bool
 
+	// ReplicaOfAddr, when set, makes this veyra-server instance start
+	// as a replica of the primary at this gRPC address on startup
+	// (internal/server/replica_startup.go, which drives the already-
+	// implemented and tested RunReplica/GRPCReplicationServer —
+	// nothing about the replication protocol itself is new here, only
+	// the operational wiring to actually run it from the command line
+	// was previously missing). ReplicaOfDatabase/Username/Password
+	// authenticate against the primary's ordinary Authenticate RPC,
+	// exactly like any other client — a replica is not a special kind
+	// of credential, per docs/DEPLOYMENT_AND_SECURITY.md §6. All four
+	// must be set together or not at all (see Validate).
+	ReplicaOfAddr     string
+	ReplicaOfDatabase string
+	ReplicaOfUsername string
+	ReplicaOfPassword string
+
 	// IdleTimeout, when positive, closes a gRPC client connection that
 	// has had no active RPC for this long (grpc-go's own
 	// keepalive.ServerParameters.MaxConnectionIdle — internal/server
@@ -82,6 +98,12 @@ type Config struct {
 	// ignored.
 	TLSCertFile string
 	TLSKeyFile  string
+}
+
+// IsReplica reports whether this instance is configured to start as a
+// replica of another instance.
+func (c Config) IsReplica() bool {
+	return c.ReplicaOfAddr != ""
 }
 
 // TLSEnabled reports whether both TLSCertFile and TLSKeyFile are set —
@@ -165,6 +187,18 @@ func Load() (Config, error) {
 	if v, ok := lookupEnv("TLS_KEY_FILE"); ok {
 		cfg.TLSKeyFile = v
 	}
+	if v, ok := lookupEnv("REPLICA_OF_ADDR"); ok {
+		cfg.ReplicaOfAddr = v
+	}
+	if v, ok := lookupEnv("REPLICA_OF_DATABASE"); ok {
+		cfg.ReplicaOfDatabase = v
+	}
+	if v, ok := lookupEnv("REPLICA_OF_USERNAME"); ok {
+		cfg.ReplicaOfUsername = v
+	}
+	if v, ok := lookupEnv("REPLICA_OF_PASSWORD"); ok {
+		cfg.ReplicaOfPassword = v
+	}
 	if v, ok := lookupEnv("IDLE_TIMEOUT"); ok {
 		d, err := time.ParseDuration(v)
 		if err != nil {
@@ -212,6 +246,24 @@ func (c Config) Validate() error {
 	}
 	if c.IdleTimeout < 0 {
 		return fmt.Errorf("config: IDLE_TIMEOUT must not be negative, got %s", c.IdleTimeout)
+	}
+	replicaFieldsSet := map[string]bool{
+		"REPLICA_OF_ADDR":     c.ReplicaOfAddr != "",
+		"REPLICA_OF_DATABASE": c.ReplicaOfDatabase != "",
+		"REPLICA_OF_USERNAME": c.ReplicaOfUsername != "",
+		"REPLICA_OF_PASSWORD": c.ReplicaOfPassword != "",
+	}
+	anyReplicaFieldSet := false
+	allReplicaFieldsSet := true
+	for _, set := range replicaFieldsSet {
+		if set {
+			anyReplicaFieldSet = true
+		} else {
+			allReplicaFieldsSet = false
+		}
+	}
+	if anyReplicaFieldSet && !allReplicaFieldsSet {
+		return fmt.Errorf("config: REPLICA_OF_ADDR, REPLICA_OF_DATABASE, REPLICA_OF_USERNAME, and REPLICA_OF_PASSWORD must all be set together or not at all")
 	}
 	return nil
 }

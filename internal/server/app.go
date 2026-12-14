@@ -38,6 +38,18 @@ type App struct {
 	grpcServer *grpc.Server
 	dbs        *DatabaseSet
 	conns      *connectionTracker
+
+	// replicaCancel/replicaDone exist only when cfg.IsReplica(): the
+	// background goroutine that keeps this instance synced from its
+	// configured primary (runReplicaOf) gets its own cancelable
+	// context rather than reusing Run's ctx parameter, because
+	// Shutdown can be reached by a path where Run's own ctx was never
+	// canceled (the server-failed branch) — Shutdown must still be
+	// able to stop this goroutine and wait for it to actually finish
+	// before closing dbs, so it never writes to an already-closed
+	// Storage.
+	replicaCancel context.CancelFunc
+	replicaDone   chan struct{}
 }
 
 // New assembles an App from cfg. It does not start anything network-
@@ -113,6 +125,14 @@ func New(cfg config.Config, logger *slog.Logger, reg *metrics.Registry, tracer *
 	}, nil
 }
 
+// StartedAsReplica reports whether this App is configured to run as a
+// replica of another instance (cfg.IsReplica()) — exposed for
+// cmd/veyra-server's startup log line and tests, without exposing cfg
+// itself.
+func (a *App) StartedAsReplica() bool {
+	return a.cfg.IsReplica()
+}
+
 // Run starts the application and blocks until ctx is canceled (e.g. by a
 // SIGINT/SIGTERM handler installed by the caller) or an unrecoverable
 // startup error occurs. On return, every component has been shut down:
@@ -161,8 +181,18 @@ func (a *App) Run(ctx context.Context) error {
 		serveErr <- nil
 	}()
 
+	if a.cfg.IsReplica() {
+		replicaCtx, cancel := context.WithCancel(context.Background())
+		a.replicaCancel = cancel
+		a.replicaDone = make(chan struct{})
+		go func() {
+			defer close(a.replicaDone)
+			runReplicaOf(replicaCtx, a.cfg, a.dbs, a.logger)
+		}()
+	}
+
 	a.metrics.Up.Set(1)
-	a.logger.Info("veyra-server started", "environment", a.cfg.Environment)
+	a.logger.Info("veyra-server started", "environment", a.cfg.Environment, "replica_of", a.cfg.ReplicaOfAddr)
 
 	select {
 	case <-ctx.Done():
@@ -208,6 +238,15 @@ func (a *App) Shutdown(parent context.Context) error {
 	if err := a.httpServer.Shutdown(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("http server shutdown: %w", err))
 	}
+
+	if a.replicaCancel != nil {
+		a.replicaCancel()
+		select {
+		case <-a.replicaDone:
+		case <-ctx.Done():
+		}
+	}
+
 	if err := a.dbs.Close(); err != nil {
 		errs = append(errs, fmt.Errorf("closing databases: %w", err))
 	}

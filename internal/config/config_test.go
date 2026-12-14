@@ -11,6 +11,7 @@ func clearVeyraEnv(t *testing.T) {
 		"ENVIRONMENT", "HTTP_ADDR", "DATA_DIR", "LOG_LEVEL",
 		"LOG_FORMAT", "SHUTDOWN_TIMEOUT", "METRICS_ENABLED",
 		"TLS_CERT_FILE", "TLS_KEY_FILE", "IDLE_TIMEOUT",
+		"REPLICA_OF_ADDR", "REPLICA_OF_DATABASE", "REPLICA_OF_USERNAME", "REPLICA_OF_PASSWORD",
 	}
 	for _, k := range keys {
 		t.Setenv(EnvPrefix+k, "")
@@ -183,6 +184,44 @@ func TestValidate_RejectsNegativeIdleTimeout(t *testing.T) {
 	cfg.IdleTimeout = -time.Second
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("Validate() succeeded with a negative IdleTimeout, want error")
+	}
+}
+
+func TestIsReplica_FalseByDefault(t *testing.T) {
+	if Default().IsReplica() {
+		t.Error("Default().IsReplica() = true, want false")
+	}
+}
+
+func TestLoad_ReplicaOfFromEnv(t *testing.T) {
+	clearVeyraEnv(t)
+	t.Setenv(EnvPrefix+"REPLICA_OF_ADDR", "primary.example.com:7000")
+	t.Setenv(EnvPrefix+"REPLICA_OF_DATABASE", "app")
+	t.Setenv(EnvPrefix+"REPLICA_OF_USERNAME", "replicator")
+	t.Setenv(EnvPrefix+"REPLICA_OF_PASSWORD", "pass1234")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	if !cfg.IsReplica() || cfg.ReplicaOfAddr != "primary.example.com:7000" || cfg.ReplicaOfDatabase != "app" ||
+		cfg.ReplicaOfUsername != "replicator" || cfg.ReplicaOfPassword != "pass1234" {
+		t.Errorf("cfg = %+v, want every ReplicaOf* field set from env", cfg)
+	}
+}
+
+func TestValidate_RejectsPartialReplicaOfConfig(t *testing.T) {
+	cfg := Default()
+	cfg.ReplicaOfAddr = "primary.example.com:7000"
+	// Database/Username/Password deliberately left unset.
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() succeeded with only ReplicaOfAddr set, want error")
+	}
+
+	cfg2 := Default()
+	cfg2.ReplicaOfDatabase = "app"
+	if err := cfg2.Validate(); err == nil {
+		t.Fatal("Validate() succeeded with only ReplicaOfDatabase set, want error")
 	}
 }
 

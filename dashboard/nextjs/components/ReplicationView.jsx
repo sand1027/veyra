@@ -95,7 +95,7 @@ export default function ReplicationView({ database }) {
       ) : state.replicas.length === 0 ? (
         <EmptyState
           title="No replicas connected"
-          description="This instance has no replicas currently connected. There is currently no startup flag or env var to run another veyra-server instance as a replica of this one — the primary-side gRPC replication service is implemented and tested, but nothing wires a replica process to it yet."
+          description="This instance has no replicas currently connected. Start another veyra-server instance with VEYRA_REPLICA_OF_ADDR set to this instance's gRPC address (plus VEYRA_REPLICA_OF_DATABASE/USERNAME/PASSWORD) to connect it as a replica — it will appear here once connected."
         />
       ) : (
         <>
